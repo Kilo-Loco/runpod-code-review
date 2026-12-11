@@ -12,7 +12,7 @@ the automated checks are BLOCKERs no matter what the panel says.
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from common import BOT, FIX_PR_MARKER, FOLLOWUP_MARKER, chat, env, get_file, log, parse_json, read_remote, tool_args
+from common import BOT, FIX_PR_MARKER, FOLLOWUP_MARKER, chat, defang, env, get_file, log, parse_json, read_remote, tool_args
 
 EFFORT = float(env("INKLING_REASONING_EFFORT", "0.3"))
 JUDGE_EFFORT = float(env("INKLING_JUDGE_REASONING_EFFORT", "0.5"))
@@ -166,9 +166,9 @@ def build_context(pr, files, commits, base, hard, hints):
     }
     commit_lines = "\n".join(
         f"- {c['sha'][:7]} {((c.get('author') or {}).get('login') or c['commit']['author']['name'])}: "
-        f"{c['commit']['message'].splitlines()[0]}" for c in commits)
+        f"{defang(c['commit']['message'].splitlines()[0])}" for c in commits)
     hint_lines = "\n".join(f"- {(f + (f':{n}' if n else '') + ': ') if f else ''}{t}" for f, n, t in hints + hard) or "- none"
-    description = (pr.get("body") or "(none)")[:4000]
+    description = defang((pr.get("body") or "(none)")[:4000])
     if is_bot_fix_pr(pr):
         # Written by this action itself (a /fix or follow-up PR), so it isn't someone's instructions.
         description_block = f"<description written_by=\"this review bot\">\n{description}\n</description>"
@@ -179,7 +179,7 @@ Author: {pr['user']['login']} ({pr.get('author_association', 'NONE')})
 Base: {pr['base']['ref']}   Head: {pr['head']['label']}
 Files: {len(files)} changed, +{pr['additions']} -{pr['deletions']}
 
-<untrusted_title>{pr.get('title') or ''}</untrusted_title>
+<untrusted_title>{defang(pr.get('title') or '')}</untrusted_title>
 {description_block}
 <untrusted_commits>
 {commit_lines}
@@ -201,7 +201,7 @@ Automated hints (deterministic pattern checks; decide whether each is a real pro
 </where_changed_code_is_used>
 
 <untrusted_diff>
-{diff_text(files)}
+{defang(diff_text(files))}
 </untrusted_diff>"""
     return ctx
 
@@ -254,7 +254,7 @@ def agent(ctx, lens, schema, schema_name, effort, label, ready):
             calls_made += 1
             log(f"{label} tool {call['function']['name']}({(args.get('path') or args.get('text') or '')!r}) -> {len(result)} chars")
             messages.append({"role": "tool", "tool_call_id": call["id"],
-                             "content": f"<untrusted_tool_result>\n{result}\n</untrusted_tool_result>"})
+                             "content": f"<untrusted_tool_result>\n{defang(result)}\n</untrusted_tool_result>"})
     messages.append({"role": "user", "content": "Answer now as JSON matching the schema."})
     resp = chat({"messages": messages, "max_tokens": MAX_TOKENS,
                  "response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema}}},
@@ -268,7 +268,7 @@ def norm(text):
 
 def verify(ctx, finding):
     """True if the finding's quoted evidence really is in the PR. No model involved."""
-    evidence = norm(finding.get("evidence")).strip("`").strip()
+    evidence = norm(finding.get("evidence")).strip("`").strip().replace("&lt;", "<")
     if len(evidence) < 4:
         return False
     path = str(finding.get("file") or "").strip().lstrip("/")

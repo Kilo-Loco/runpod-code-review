@@ -24,7 +24,7 @@ import panel
 import review
 from common import (BOT, BOT_AUTHOR, COLD_START_NOTE, DRY_RUN, FIX_MARKER, FIX_PR_MARKER, FOLLOWUP_MARKER,
                     Status, badges, chat, clean, code_block, comment, endpoint_info, env, get_file, gh, gh_paged,
-                    log, react, safe_path, tool_args)
+                    defang, log, react, safe_path, tool_args)
 from context import Base
 
 ALLOWED = {a.strip().upper() for a in (env("INKLING_ALLOWED_ASSOCIATIONS", "OWNER")).split(",") if a.strip()}
@@ -168,7 +168,7 @@ def edit_agent(repo, ws, base, context, request, on_ready=None):
                 result = panel.run_tool(tool_ctx, name, args)
             log(f"[fix] tool {name}({(args.get('path') or args.get('text') or '')!r}) -> {result[:60]!r}")
             messages.append({"role": "tool", "tool_call_id": call["id"],
-                             "content": f"<untrusted_tool_result>\n{result}\n</untrusted_tool_result>"})
+                             "content": f"<untrusted_tool_result>\n{defang(result)}\n</untrusted_tool_result>"})
         if finish:
             break
     return finish or {"summary": "Ran out of turns before finishing."}
@@ -250,7 +250,7 @@ def thread_text(repo, number, skip_comment_id=None):
     for c in gh_paged(f"/repos/{repo}/pulls/{number}/comments"):
         items.append((c["created_at"], who(c), f"[inline on {c['path']} line {c.get('line') or c.get('original_line')}] {c['body']}"))
     items.sort(key=lambda i: i[0])
-    blocks = [f'<comment pr="#{number}" by="{w}" at="{t}">\n{b.strip()}\n</comment>' for t, w, b in items]
+    blocks = [f'<comment pr="#{number}" by="{w}" at="{t}">\n{defang(b).strip()}\n</comment>' for t, w, b in items]
     while blocks and sum(map(len, blocks)) > MAX_THREAD_CHARS:
         blocks.pop(0)  # keep the newest
     return "\n".join(blocks)

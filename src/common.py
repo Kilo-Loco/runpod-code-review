@@ -4,6 +4,7 @@ Standard library only, so the action installs nothing on the runner.
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -200,6 +201,16 @@ def tool_args(call):
 
 
 # --------------------------------------------------------------------------- formatting
+
+
+# Tags the prompts use to label who wrote what. Escaped inside untrusted text, so a PR or comment
+# can't close its own block and open a fake one "by" the maintainer or the bot.
+LABEL_TAGS = re.compile(r"<(/?)(comment|request|thread|description|repository_rules|file_map|"
+                        r"where_changed_code_is_used|proposed_findings|untrusted_[a-z_]+)\b")
+
+
+def defang(text):
+    return LABEL_TAGS.sub(lambda m: f"&lt;{m.group(1)}{m.group(2)}", text or "")
 
 
 def clean(text, limit=600):

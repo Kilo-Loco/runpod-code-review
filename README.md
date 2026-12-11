@@ -27,7 +27,9 @@ For example, its review of a PR whose Makefile fix didn't work:
 | `/changes <note>` | Requests changes with your note. The author makes the fix |
 | `/fix <what to change>` | Inkling makes the fix itself. It reads the whole thread, so `/fix the Makefile issue you raised` works, and a bare `/fix` fixes the review's findings |
 
-Only comments from the repo owner count, unless you set `allowed-associations`.
+Only comments from the repo owner count. To change that, set the `allowed-associations` input
+*and* the matching `author_association` checks in the workflow's job conditions; the example
+workflow shows how.
 
 ## Set up
 
@@ -63,6 +65,13 @@ gh variable set INKLING_ENDPOINT_ID -R OWNER/REPO --body YOUR_ENDPOINT_ID
 Copy [examples/runpod-code-review.yml](examples/runpod-code-review.yml) to
 `.github/workflows/runpod-code-review.yml` on your default branch. It has two jobs: reviews run
 with read-only access to code, and only `/approve` and `/fix` can write.
+
+`@v1` follows the latest v1 release. The jobs hold your Runpod key and write access to the repo,
+so for a repo you care about, pin the action to a full commit SHA, which can't be moved:
+
+```yaml
+- uses: Kilo-Loco/runpod-code-review@<full commit sha> # v1
+```
 
 ### 5. Two repo settings
 

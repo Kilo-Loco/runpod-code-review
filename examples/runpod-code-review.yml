@@ -19,6 +19,14 @@ on:
         required: true
         type: number
 
+# Whose comments count: the `author_association == 'OWNER'` checks below decide which jobs start,
+# and the action's allowed-associations input (default OWNER) is checked again inside. To let more
+# people use the commands, change both, for example:
+#   contains(fromJSON('["OWNER", "MEMBER"]'), github.event.comment.author_association)
+#   allowed-associations: OWNER,MEMBER
+#
+# @v1 follows the latest v1 release. These jobs hold your Runpod key and write access, so for a
+# repo you care about, pin a full commit SHA instead: uses: Kilo-Loco/runpod-code-review@<sha> # v1
 jobs:
   # Reviews need no write access to code.
   review:
