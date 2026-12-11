@@ -17,6 +17,7 @@ BOT_AUTHOR = {"name": "github-actions[bot]", "email": "41898282+github-actions[b
 
 REVIEW_MARKER = "<!-- inkling-review"      # the review comment; sha= and verdict= follow
 MAJORS_MARKER = "<!-- inkling-majors "     # base64 JSON of the majors, for the follow-up PR
+FINDINGS_MARKER = "<!-- inkling-findings "  # base64 JSON of every kept finding, for the next review
 FIX_MARKER = "<!-- inkling-fix"            # a /fix status comment
 FIX_PR_MARKER = "<!-- inkling-fix-pr for="  # body of a fix PR made for a fork PR
 FOLLOWUP_MARKER = "<!-- inkling-followup for="
@@ -116,7 +117,10 @@ class Status:
                 if c["user"]["login"] == BOT and marker in (c.get("body") or ""):
                     self.id = c["id"]
 
+    prefix = ""
+
     def set(self, body):
+        body = self.prefix + body
         if DRY_RUN:
             log(f"\n----- comment on #{self.number} (dry run) -----\n{body}\n")
         elif self.id:
@@ -153,7 +157,8 @@ def chat(body, effort, label="", attempts=30, delay=20):
                 raise RuntimeError(f"endpoint error: {json.dumps(resp)[:300]}")
             break
         except urllib.error.HTTPError as e:
-            if e.code in (400, 401, 403, 404, 422):
+            # A worker that is still starting can answer 400 once; a real bad request fails the third time.
+            if e.code in (401, 403, 404, 422) or (e.code == 400 and i >= 2):
                 raise
             log(f"{label} model not ready ({i + 1}/{attempts}): HTTP {e.code}")
         except (urllib.error.URLError, TimeoutError, RuntimeError, OSError) as e:

@@ -21,6 +21,7 @@ import urllib.parse
 
 import checks
 import panel
+import publish
 import review
 from common import (BOT, BOT_AUTHOR, COLD_START_NOTE, DRY_RUN, FIX_MARKER, FIX_PR_MARKER, FOLLOWUP_MARKER,
                     Status, badges, chat, clean, code_block, comment, endpoint_info, env, get_file, gh, gh_paged,
@@ -205,11 +206,11 @@ def free_branch(repo, prefix):
     raise RuntimeError(f"no free branch name for {prefix}")
 
 
-def open_pr(repo, branch, base_ref, title, body):
+def open_pr(repo, branch, base_ref, title, body, draft=False):
     """Open a PR, or return (None, link) if Actions may not create PRs in this repo."""
     try:
         return gh(f"/repos/{repo}/pulls", method="POST",
-                  body={"title": title[:250], "head": branch, "base": base_ref, "body": body}), None
+                  body={"title": title[:250], "head": branch, "base": base_ref, "body": body, "draft": draft}), None
     except urllib.error.HTTPError as e:
         if e.code not in (403, 422):
             raise
@@ -223,6 +224,49 @@ def find_fix_pr(repo, number):
         if p["user"]["login"] == BOT and f"{FIX_PR_MARKER}{number} -->" in (p.get("body") or ""):
             return p
     return None
+
+
+# --------------------------------------------------------------------------- self-check
+
+SELF_CHECK_ROUNDS = 2
+
+
+def self_check(repo, target, ws, parent_sha, message, base_ref, base_root, redo, previous, trusted_body=None):
+    """Commit the workspace, review that commit with the panel, and let the model fix what the panel
+    finds before anyone sees it. Nothing is pushed or posted here: the commit is not on any branch.
+
+    Returns (sha, finish, checked) where checked is (result, ctx, pseudo_pr, files, seconds), or None
+    if the commit couldn't be reviewed (then the caller falls back to an ordinary review after pushing).
+    """
+    finish = None
+    for rnd in range(SELF_CHECK_ROUNDS + 1):
+        sha = commit(repo, parent_sha, ws, message)
+        started = time.time()
+        try:
+            cmp = gh(f"/repos/{repo}/compare/{urllib.parse.quote(base_ref)}...{sha}")
+            files, commits = cmp.get("files") or [], cmp.get("commits") or []
+            pseudo = {**target, "head": {**target["head"], "sha": sha, "repo": {"full_name": repo}}}
+            if trusted_body is not None:
+                pseudo["body"] = trusted_body
+            result, ctx = review.evaluate(repo, pseudo, files, commits, base_root, previous or None)
+        except (urllib.error.HTTPError, KeyError) as e:
+            log(f"self-check skipped: {e}")
+            return sha, finish, None
+        problems = result["blockers"] + result["majors"]
+        log(f"self-check round {rnd + 1}: {result['verdict']} ({len(problems)} finding(s))")
+        if not problems or rnd == SELF_CHECK_ROUNDS:
+            return sha, finish, (result, ctx, pseudo, files, time.time() - started)
+        listing = "\n".join(f"{i}. [{k['severity']}] {clean(k.get('title'), 120)} ({clean(k.get('file'), 120)}"
+                            f"{':' + str(k['line']) if k.get('line') else ''}): {clean(k.get('why'), 400)} "
+                            f"Fix: {clean(k.get('fix'), 300)}" for i, k in enumerate(problems, 1))
+        finish = redo(listing) or finish
+
+
+def show_review(repo, number, sha, checked, previous, prev_sha, info):
+    """Post the self-check as the PR's review of the pushed commit, with a completed check run."""
+    result, ctx, pseudo, files, seconds = checked
+    cid = publish.start_check(repo, sha, "Checked by the panel before it was pushed.")
+    review.publish_result(repo, number, pseudo, files, result, ctx, info, seconds, previous, prev_sha, cid)
 
 
 # --------------------------------------------------------------------------- /fix
@@ -257,8 +301,7 @@ def thread_text(repo, number, skip_comment_id=None):
 
 
 def fix_status(request, info, head, note):
-    return (f"### Inkling fix: {head}\n\n{badges(info)}\n\n**Request:** {clean(request, 300)}\n\n{note}\n\n"
-            f"{FIX_MARKER} -->")
+    return f"> /fix {clean(request, 300)}\n\n### Inkling fix: {head}\n\n{badges(info)}\n\n{note}\n\n{FIX_MARKER} -->"
 
 
 def run_fix(repo, number, comment_obj, request, base_root):
@@ -314,14 +357,29 @@ def run_fix(repo, number, comment_obj, request, base_root):
             status.set(fix_status(request, info, "✅ Fix ready (dry run, nothing pushed)", f"{summary}\n\n{diff}"))
             return
 
-        sha = commit(repo, target["head"]["sha"], ws, message)
+        parent = target["head"]["sha"]
+        review_number = target["number"] if (same_repo or existing) else None
+        prev_sha, _, previous = publish.latest_review(repo, target["number"] if review_number else number)
+        base_ref = target["base"]["ref"]
+        status.set(fix_status(request, info, "🔎 Checking the fix before showing it…",
+                              "The panel is reviewing my change first."))
+
+        def redo(listing):
+            return edit_agent(repo, ws, base, f"{ctx['prompt']}\n\n<thread>\n{thread}\n</thread>",
+                              f"{request}\n\nI checked my own change with the review panel and it found problems. "
+                              f"Fix these in the same files, keeping what already works:\n{listing}")
+
+        sha, again, checked = self_check(repo, target, ws, parent, message, base_ref, base_root, redo, previous,
+                                         trusted_body=None)
+        if again:
+            summary = clean(again.get("summary"), 800)
+        diff = code_block(ws.diff(), lang="diff")
         if same_repo or existing:
             ref = target["head"]["ref"]
             gh(f"/repos/{repo}/git/refs/heads/{urllib.parse.quote(ref)}", method="PATCH", body={"sha": sha, "force": False})
             where = "this PR" if target is pr else f"#{target['number']}"
             status.set(fix_status(request, info, f"✅ Pushed `{sha[:7]}` to {where}",
-                                  f"{summary}\n\n{diff}\n\nA new review of {where} is on its way."))
-            review_number = target["number"]
+                                  f"{summary}\n\n{diff}\n\nThe panel checked this commit before it was pushed; its review of {where} follows."))
         else:
             branch = free_branch(repo, f"inkling/fix-{number}")
             gh(f"/repos/{repo}/git/refs", method="POST", body={"ref": f"refs/heads/{branch}", "sha": sha})
@@ -340,9 +398,12 @@ def run_fix(repo, number, comment_obj, request, base_root):
                 return
             review_number = fix_pr["number"]
             status.set(fix_status(request, info, f"✅ Opened #{review_number} with the fix",
-                                  f"{summary}\n\n{diff}\n\nThe review of #{review_number} is on its way. "
+                                  f"{summary}\n\n{diff}\n\nThe panel checked it before it was pushed; its review is on #{review_number}. "
                                   f"Reply **`/approve`** on #{review_number} once it's ready; that marks this PR merged too."))
         react(repo, comment_obj["id"], "+1")
+        if checked:
+            show_review(repo, review_number, sha, checked, previous, prev_sha, info)
+            return
     except BaseException as e:
         status.set(fix_status(request, info, "❌ Couldn't make the fix",
                               f"{clean(str(e) or type(e).__name__, 300)}\n\nReply **`/fix`** to try again."))
@@ -354,15 +415,17 @@ def run_fix(repo, number, comment_obj, request, base_root):
 # --------------------------------------------------------------------------- follow-up
 
 
-def open_followup(repo, merged, majors, merge_sha, base_root):
+def open_followup(repo, merged, majors, merge_sha, base_root, status=None):
     """After /approve on a PR with majors: a PR that fixes them, or an issue if that fails."""
     number = merged["number"]
     listing = "\n".join(f"{i}. {clean(m.get('title'), 120)} ({clean(m.get('file'), 120)}"
                         f"{':' + str(m['line']) if m.get('line') else ''}): {clean(m.get('why'), 400)} "
                         f"Fix: {clean(m.get('fix'), 300)}" for i, m in enumerate(majors, 1))
     request = f"Fix these MAJOR findings from the review of #{number}, which is now merged:\n{listing}"
-    status = Status(repo, number)
-    status.set(f"### Follow-up for #{number}: ⏳ Fixing {len(majors)} major(s)…\n\n{badges(None)}\n\n{COLD_START_NOTE}")
+    if status is None:
+        status = Status(repo, number)
+    info = {}
+    status.set(f"Merged. ⏳ Fixing {len(majors)} major(s) in a follow-up PR…\n\n{badges(None)}\n\n{COLD_START_NOTE}")
     files = gh_paged(f"/repos/{repo}/pulls/{number}/files")
     ws = Workspace(repo, merge_sha, editable_files(files))
     try:
@@ -372,19 +435,41 @@ def open_followup(repo, merged, majors, merge_sha, base_root):
         changed = ws.changed()
         if changed:
             summary = clean(finish.get("summary"), 800)
-            sha = commit(repo, merge_sha, ws, f"{clean(finish.get('commit_title') or f'fix: follow-up to #{number}', 72)}\n\n"
-                                              f"{clean(finish.get('summary'), 2000)}\n\nFollow-up to #{number}, made by Inkling 2 Mini.")
+            info.update(endpoint_info())
+            message = (f"{clean(finish.get('commit_title') or f'fix: follow-up to #{number}', 72)}\n\n"
+                       f"{clean(finish.get('summary'), 2000)}\n\nFollow-up to #{number}, made by Inkling 2 Mini.")
+            context = (f"Pull request #{number} in {repo} was merged as {merge_sha[:7]}. It changed:\n"
+                       f"{panel.diff_text(files)}")
+            trusted = f"Follow-up to #{number}: fixes the majors from its review.\n\n{listing}"
+            status.set(f"Merged. 🔎 Checking the follow-up fix before opening it…\n\n{badges(info)}")
+
+            def redo(problems):
+                return edit_agent(repo, ws, Base(base_root), context,
+                                  f"{request}\n\nI checked my own change with the review panel and it found problems. "
+                                  f"Fix these too, keeping what already works:\n{problems}")
+
+            sha, again, checked = self_check(repo, merged, ws, merge_sha, message, merge_sha, base_root, redo, None,
+                                             trusted_body=trusted)
+            if again:
+                finish = again
+            summary = clean(finish.get("summary"), 800)
+            still_blocked = bool(checked and checked[0]["verdict"] == "BLOCKED")
             branch = free_branch(repo, f"inkling/followup-{number}")
             gh(f"/repos/{repo}/git/refs", method="POST", body={"ref": f"refs/heads/{branch}", "sha": sha})
             body = (f"Follow-up to #{number}: fixes the majors from its review.\n\n{listing}\n\n**The fix:** {summary}\n\n"
                     f"{code_block(ws.diff(), lang='diff')}\n\n{FOLLOWUP_MARKER}{number} -->")
-            fpr, link = open_pr(repo, branch, merged["base"]["ref"], f"Follow-up to #{number}: fix review majors", body)
+            fpr, link = open_pr(repo, branch, merged["base"]["ref"], f"Follow-up to #{number}: fix review majors", body,
+                                draft=still_blocked)
             if fpr:
-                status.set(f"### Follow-up for #{number}: ✅ Opened #{fpr['number']}\n\n{badges(endpoint_info())}\n\n"
-                           f"It fixes the {len(majors)} major(s) from the review. Its own review is on its way.")
-                review.run(repo, fpr["number"], base_root=base_root)
+                draft = " as a **draft**: my own check still found blockers" if still_blocked else ""
+                status.set(f"Merged. ✅ Opened the follow-up #{fpr['number']}{draft}.\n\n{badges(info)}\n\n"
+                           f"It fixes the {len(majors)} major(s) from the review.")
+                if checked:
+                    show_review(repo, fpr["number"], sha, checked, None, None, info)
+                else:
+                    review.run(repo, fpr["number"], base_root=base_root)
                 return
-            status.set(f"### Follow-up for #{number}: ⚠️ Fix pushed to `{branch}`\n\n[Open the PR]({link}): this repo "
+            status.set(f"Merged. ⚠️ Follow-up fix pushed to `{branch}`\n\n[Open the PR]({link}): this repo "
                        "doesn't let Actions create pull requests.")
             return
         reason = clean(finish.get("summary"), 400)
@@ -394,5 +479,5 @@ def open_followup(repo, merged, majors, merge_sha, base_root):
         "title": f"Follow-up to #{number}: fix review majors",
         "body": f"#{number} was merged with these majors from its review. Inkling couldn't fix them "
                 f"automatically ({reason}).\n\n{listing}"})
-    status.set(f"### Follow-up for #{number}: 📝 Opened issue #{issue['number']}\n\nInkling couldn't fix the "
+    status.set(f"Merged. 📝 Opened issue #{issue['number']}\n\nInkling couldn't fix the "
                f"majors automatically, so they're tracked in #{issue['number']}.")

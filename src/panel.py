@@ -117,6 +117,10 @@ JUDGE_SCHEMA = {
         "dropped": {"type": "array", "items": {
             "type": "object", "properties": {"id": {"type": "string"}, "reason": {"type": "string"}},
             "required": ["id", "reason"]}},
+        "previous": {"type": "array", "description": "One entry per finding from the previous review, if any.", "items": {
+            "type": "object",
+            "properties": {"n": {"type": "integer"}, "status": {"type": "string", "enum": ["resolved", "still_open"]}},
+            "required": ["n", "status"]}},
     },
     "required": ["what_the_pr_does", "keep", "dropped"],
 }
@@ -131,6 +135,11 @@ into one entry listing every id. Correct the severity when a reviewer got it wro
 ways: a false BLOCKER stops a good PR, and a missed BLOCKER lets a bad change in. Don't add findings
 of your own. Every id must appear in either keep or dropped. what_the_pr_does describes the PR
 itself, like a changelog line, and never mentions findings."""
+
+PREVIOUS_LENS = """This PR was reviewed before. The previous review's findings are below, numbered. For each,
+check the current code and set previous[] to resolved (the problem is gone) or still_open (it is
+still there). A finding that is still open must also appear in keep, merged with any matching
+proposed finding."""
 
 
 # --------------------------------------------------------------------------- context
@@ -283,7 +292,7 @@ def verify(ctx, finding):
     return evidence in norm(added)
 
 
-def review(ctx, on_ready=None):
+def review(ctx, on_ready=None, previous=None):
     """Run the panel and the judge. Returns the verdict and the kept findings."""
     once = threading.Lock()
     fired = []
@@ -323,6 +332,11 @@ def review(ctx, on_ready=None):
         lens = f"{JUDGE_LENS}\n\n<proposed_findings>\n{listing}\n</proposed_findings>"
     else:
         lens = f"{JUDGE_LENS}\n\nThe reviewers found nothing. Describe the PR in what_the_pr_does and leave keep and dropped empty."
+    if previous:
+        listing = "\n".join(f"{n}. [{k.get('severity')}] {k.get('title')} ({k.get('file')}"
+                            f"{':' + str(k['line']) if k.get('line') else ''}): {k.get('why')}"
+                            for n, k in enumerate(previous, 1))
+        lens += f"\n\n{PREVIOUS_LENS}\n\n<previous_findings>\n{defang(listing)}\n</previous_findings>"
     verdict_data, judge_calls = agent(ctx, lens, JUDGE_SCHEMA, "judgement", JUDGE_EFFORT, "[judge]", ready)
 
     by_id = {f["id"]: f for f in candidates}
@@ -338,6 +352,14 @@ def review(ctx, on_ready=None):
             "why": k.get("why") or first.get("problem"), "fix": k.get("fix") or first.get("fix"),
             "lenses": sorted({by_id[i]["lens"] for i in ids}),
         })
+    status_of = {}
+    for p in verdict_data.get("previous") or []:
+        if isinstance(p, dict) and isinstance(p.get("n"), int) and 1 <= p["n"] <= len(previous or []):
+            status_of[p["n"]] = p.get("status")
+    for n, old in enumerate(previous or [], 1):  # a finding the judge calls open but didn't keep is carried over
+        if status_of.get(n) == "still_open" and not any(
+                k["file"] == old.get("file") and k["title"] == old.get("title") for k in kept):
+            kept.append({**old, "lenses": old.get("lenses", [])})
     for path, line, text in ctx["hard"]:
         kept.insert(0, {"severity": "BLOCKER", "title": "Leaked secret", "file": path, "line": line,
                         "why": text, "fix": "Remove it from the PR and rotate the credential.", "lenses": ["checks"]})
@@ -348,6 +370,8 @@ def review(ctx, on_ready=None):
         "verdict": "BLOCKED" if blockers else "FOLLOWUP" if majors else "READY",
         "summary": verdict_data.get("what_the_pr_does") or verdict_data.get("summary") or "",
         "blockers": blockers, "majors": majors,
+        "resolved": [n for n, st in sorted(status_of.items()) if st == "resolved"],
+        "still_open": [n for n, st in sorted(status_of.items()) if st == "still_open"],
         "stats": {"proposed": len(candidates) + unverified, "unverified": unverified,
                   "dropped": len(candidates) - sum(len(k.get("ids") or []) for k in verdict_data.get("keep") or []
                                                    if any(i in by_id for i in k.get("ids") or [])),

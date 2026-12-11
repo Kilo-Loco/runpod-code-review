@@ -39,6 +39,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      checks: write
       issues: write
     concurrency:
       group: runpod-code-review-${{ github.event.pull_request.number || inputs.pr_number || github.event.issue.number }}
@@ -64,6 +65,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      checks: write
       issues: write
     concurrency:
       group: runpod-code-review-commands-${{ github.event.issue.number }}

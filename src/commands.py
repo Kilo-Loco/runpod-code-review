@@ -8,39 +8,22 @@
 The model never merges anything: a person's comment triggers the merge, and GitHub refuses it if a
 commit was pushed after the review.
 """
-import base64
-import json
 import re
 import time
 import urllib.error
 
 import fix
 import panel
-from common import BOT, FIX_PR_MARKER, MAJORS_MARKER, REVIEW_MARKER, comment, env, gh, gh_paged, log, react
+from common import FIX_PR_MARKER, Status, clean, comment, env, gh, log, react
+from publish import latest_review
 
 MERGE_METHOD = env("INKLING_MERGE_METHOD", "squash")
-REVIEW_RE = re.compile(re.escape(REVIEW_MARKER) + r" sha=([0-9a-f]{40}) verdict=([A-Z_]+) -->")
-MAJORS_RE = re.compile(re.escape(MAJORS_MARKER) + r"([A-Za-z0-9+/=]+) -->")
 
 
-def latest_review(repo, number):
-    """(sha, verdict, majors) from the newest review comment, trusting only the Actions bot."""
-    found = (None, None, [])
-    for c in gh_paged(f"/repos/{repo}/issues/{number}/comments"):
-        if c["user"]["login"] != BOT:
-            continue
-        body = c.get("body") or ""
-        m = REVIEW_RE.search(body)
-        if m:
-            majors = []
-            mm = MAJORS_RE.search(body)
-            if mm:
-                try:
-                    majors = json.loads(base64.b64decode(mm.group(1)))
-                except ValueError:
-                    majors = []
-            found = (m.group(1), m.group(2), majors)
-    return found
+def reply(repo, number, comment_obj, text):
+    """A reply to a command: it starts with the command it answers, so the timeline reads as a conversation."""
+    cmd = clean(comment_obj.get("body") or "", 200)
+    comment(repo, number, f"> {cmd}\n\n{text}")
 
 
 def changes(repo, number, comment_obj, note):
@@ -61,21 +44,21 @@ def approve(repo, number, comment_obj, base_root):
     react(repo, cid, "eyes")
     pr = gh(f"/repos/{repo}/pulls/{number}")
     if pr["state"] != "open":
-        comment(repo, number, "This PR isn't open, so there's nothing to merge.")
+        reply(repo, number, comment_obj, "This PR isn't open, so there's nothing to merge.")
         return
     sha, verdict, majors = latest_review(repo, number)
     if not sha or verdict not in ("READY", "FOLLOWUP", "BLOCKED"):
-        comment(repo, number, "There's no finished review of this PR yet, so I won't merge it. "
+        reply(repo, number, comment_obj, "There's no finished review of this PR yet, so I won't merge it. "
                               "Reply `/review`, wait for it, then `/approve`.")
         react(repo, cid, "confused")
         return
     if sha != pr["head"]["sha"]:
-        comment(repo, number, f"Commits were pushed after the review (reviewed `{sha[:7]}`, now "
+        reply(repo, number, comment_obj, f"Commits were pushed after the review (reviewed `{sha[:7]}`, now "
                               f"`{pr['head']['sha'][:7]}`), so I won't merge. Reply `/review`, then `/approve` again.")
         react(repo, cid, "confused")
         return
     if verdict == "BLOCKED":
-        comment(repo, number, "🛑 The review found blockers, so `/approve` won't merge this. Reply `/fix` to have "
+        reply(repo, number, comment_obj, "🛑 The review found blockers, so `/approve` won't merge this. Reply `/fix` to have "
                               "Inkling fix them, or `/changes <note>` to ask the author. Then `/approve` the new review.")
         react(repo, cid, "confused")
         return
@@ -88,7 +71,7 @@ def approve(repo, number, comment_obj, base_root):
         merged = gh(f"/repos/{repo}/pulls/{number}/merge", method="PUT", body={"sha": sha, "merge_method": method})
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")[:300]
-        comment(repo, number, f"GitHub refused the merge (HTTP {e.code}): `{detail}`")
+        reply(repo, number, comment_obj, f"GitHub refused the merge (HTTP {e.code}): `{detail}`")
         react(repo, cid, "confused")
         raise SystemExit(1)
     react(repo, cid, "rocket")
@@ -102,5 +85,10 @@ def approve(repo, number, comment_obj, base_root):
         time.sleep(5)
         if gh(f"/repos/{repo}/pulls/{original}")["state"] == "open":
             gh(f"/repos/{repo}/pulls/{original}", method="PATCH", body={"state": "closed"})
+    majors = [k for k in majors if k.get("severity") == "MAJOR"]
     if verdict == "FOLLOWUP" and majors:
-        fix.open_followup(repo, pr, majors, merged["sha"], base_root)
+        # One reply that starts as "fixing…" and becomes the link to the follow-up PR.
+        status = Status(repo, number)
+        cmd = clean(comment_obj.get("body") or "", 200)
+        status.prefix = f"> {cmd}\n\n"
+        fix.open_followup(repo, pr, majors, merged["sha"], base_root, status)

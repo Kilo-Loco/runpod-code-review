@@ -120,6 +120,21 @@ Open a PR to try it.
 | 🟠 Mergeable with a follow-up | merges, then opens a PR that fixes the majors, or an issue if Inkling can't fix them |
 | 🛑 Blocked | refuses. Use `/fix` or `/changes`, then `/approve` the new review |
 
+### What you'll see on a PR
+
+The timeline only grows. Nothing the bot posted earlier is rewritten.
+
+- **A check run** named "Runpod code review" shows progress on the commit, then ends as pass
+  (✅ ready), neutral (🟠 follow-up) or fail (🛑 blocked). It needs `checks: write`.
+- **One PR review per reviewed commit** carries the verdict, what the PR does, and the blockers
+  and majors, with inline comments on the lines they point at. From the second review on it also
+  lists what changed since the last one (✔ resolved, ✖ still open). A blocked review requests
+  changes; the next review dismisses it, and threads for fixed findings are resolved.
+- **Your commands get a reply** that quotes the command. `/fix` shows its progress in one reply
+  and, before showing you any code, has the panel review its own change and fix what it finds
+  (up to two rounds). `/approve` on a review with majors replies "Merged… fixing N majors" and
+  turns that reply into a link to the follow-up PR.
+
 ### House rules
 
 Add `.github/runpod-code-review.yml` to give the panel rules that aren't written down elsewhere.

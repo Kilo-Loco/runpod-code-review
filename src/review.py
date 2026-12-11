@@ -1,12 +1,13 @@
-"""Review one pull request with the panel and post (then update) one review comment."""
+"""Review one pull request with the panel: a check run for progress, a new PR review for the verdict."""
 import base64
 import json
 import time
 
 import checks
 import panel
-from common import (COLD_START_NOTE, DRY_RUN, MAJORS_MARKER, REVIEW_MARKER, Status, badges, clean,
-                    endpoint_info, gh, gh_paged, log, react)
+import publish
+from common import (COLD_START_NOTE, DRY_RUN, FINDINGS_MARKER, MAJORS_MARKER, REVIEW_MARKER, badges, clean,
+                    comment, endpoint_info, gh, gh_paged, log, react)
 from context import Base
 
 TITLE = "Runpod code review"
@@ -21,19 +22,6 @@ def plural(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def render_status(pr, info=None, failed=None):
-    sha = pr["head"]["sha"][:7]
-    if failed:
-        head = f"### {TITLE}: ❌ Couldn't finish reviewing `{sha}`"
-        note = f"{clean(failed, 300)}\n\nReply **`/review`** to try again."
-    else:
-        head = f"### {TITLE}: ⏳ Reviewing `{sha}`…"
-        note = ("The panel (security, correctness, codebase fit) is reading the change and the code around it."
-                if info else COLD_START_NOTE) + " This comment turns into the review when it's done."
-    # No sha= here, so /approve can't merge until a finished review names the commit.
-    return f"{head}\n\n{badges(info)}\n\n{note}\n\n{REVIEW_MARKER} status={'failed' if failed else 'pending'} -->"
-
-
 def finding_lines(items):
     out = []
     for i, k in enumerate(items, 1):
@@ -44,7 +32,7 @@ def finding_lines(items):
     return out
 
 
-def render(pr, result, ctx, info, seconds):
+def render(pr, result, ctx, info, seconds, previous=None, prev_sha=None):
     sha, verdict = pr["head"]["sha"], result["verdict"]
     blockers, majors = result["blockers"], result["majors"]
     counts = ", ".join(x for x in (plural(len(blockers), "blocker") if blockers else "",
@@ -53,6 +41,13 @@ def render(pr, result, ctx, info, seconds):
              badges(info, seconds), ""]
     if result.get("summary"):
         lines += [f"**What it does:** {clean(result['summary'])}", ""]
+    if previous:
+        gone, open_ = result.get("resolved") or [], result.get("still_open") or []
+        title = lambda n: clean(previous[n - 1].get("title"), 100)
+        rows = [f"- ✔ Resolved: {title(n)}" for n in gone if 1 <= n <= len(previous)]
+        rows += [f"- ✖ Still open: {title(n)}" for n in open_ if 1 <= n <= len(previous)]
+        if rows:
+            lines += [f"**Since `{prev_sha[:7]}`:**", *rows, ""]
     if blockers:
         lines += ["**🛑 Blockers**: must be fixed before this can merge", *finding_lines(blockers), ""]
     if majors:
@@ -82,10 +77,32 @@ def render(pr, result, ctx, info, seconds):
         lines.append("Maintainer: **`/approve` won't merge while there are blockers.** Reply **`/fix`** to have "
                      "Inkling fix them, or **`/changes <note>`** to ask the author.")
     lines += ["", f"{REVIEW_MARKER} sha={sha} verdict={verdict} -->"]
-    if majors:
-        packed = base64.b64encode(json.dumps(majors).encode()).decode()
-        lines.append(f"{MAJORS_MARKER}{packed} -->")
+    packed = base64.b64encode(json.dumps(blockers + majors).encode()).decode()
+    lines.append(f"{FINDINGS_MARKER}{packed} -->")
     return "\n".join(lines)
+
+
+def evaluate(repo, pr, files, commits, base_root, previous, on_ready=None):
+    """Run the panel on a PR object. Shared by /review and by the bot checking its own code."""
+    hard, hints = checks.run(pr, files, commits)
+    ctx = panel.build_context(pr, files, commits, Base(base_root), hard, hints)
+    log(f"context: rules={ctx['rule_names']} symbols={ctx['symbols']} prompt={len(ctx['prompt'])} chars")
+    return panel.review(ctx, on_ready=on_ready, previous=previous), ctx
+
+
+def summary_line(result):
+    b, m = len(result["blockers"]), len(result["majors"])
+    return HEAD[result["verdict"]] + (f": {plural(b, 'blocker')}, {plural(m, 'major')}" if b or m else "")
+
+
+def publish_result(repo, number, pr, files, result, ctx, info, seconds, previous, prev_sha, check_id):
+    sha = pr["head"]["sha"]
+    body = render(pr, result, ctx, info, seconds, previous, prev_sha)
+    publish.post_review(repo, number, sha, body, result["verdict"], result["blockers"] + result["majors"], files)
+    if previous and prev_sha:
+        publish.resolve_threads(repo, number, prev_sha, result.get("resolved") or [])
+    publish.update_check(repo, check_id, summary_line(result), title=HEAD[result["verdict"]],
+                         conclusion=publish.CONCLUSION[result["verdict"]])
 
 
 def run(repo, number, comment_id="", base_root=None):
@@ -97,32 +114,34 @@ def run(repo, number, comment_id="", base_root=None):
         return None
     files = gh_paged(f"/repos/{repo}/pulls/{number}/files")
     commits = gh_paged(f"/repos/{repo}/pulls/{number}/commits")
-    hard, hints = checks.run(pr, files, commits)
-    log(f"reviewing {repo}#{number} at {pr['head']['sha'][:7]}: {len(files)} files, "
-        f"{len(hard)} hard blocker(s), {len(hints)} hint(s)")
+    prev_sha, _, previous = publish.latest_review(repo, number) if not DRY_RUN else (None, None, [])
+    if prev_sha == pr["head"]["sha"]:
+        previous, prev_sha = [], None  # same commit again: a fresh look, nothing "since"
+    log(f"reviewing {repo}#{number} at {pr['head']['sha'][:7]}: {len(files)} files, previous review {prev_sha}")
 
-    status = Status(repo, number, REVIEW_MARKER)
-    status.set(render_status(pr))
+    check_id = publish.start_check(repo, pr["head"]["sha"], COLD_START_NOTE)
     info = {}
 
     def ready():
         info.update(endpoint_info())
-        status.set(render_status(pr, info))
+        publish.update_check(repo, check_id, "The panel (security, correctness, codebase fit) is reading the change "
+                                              "and the code around it.")
 
     start = time.time()
     try:
-        ctx = panel.build_context(pr, files, commits, Base(base_root), hard, hints)
-        log(f"context: rules={ctx['rule_names']} symbols={ctx['symbols']} prompt={len(ctx['prompt'])} chars")
-        result = panel.review(ctx, on_ready=ready)
+        result, ctx = evaluate(repo, pr, files, commits, base_root, previous or None, ready)
     except BaseException as e:  # includes sys.exit from the endpoint retry loop
-        try:
-            status.set(render_status(pr, info, failed=f"The review stopped: {str(e) or type(e).__name__}"))
-        finally:
-            react(repo, comment_id, "confused")
+        reason = clean(str(e) or type(e).__name__, 300)
+        publish.update_check(repo, check_id, f"The review stopped: {reason}", title="Couldn't finish",
+                             conclusion="cancelled")
+        if comment_id:  # someone asked for this review, so tell them; automatic runs just show the check
+            comment(repo, number, f"> /review\n\n❌ Couldn't finish reviewing `{pr['head']['sha'][:7]}`: {reason}\n\n"
+                                  "Reply **`/review`** to try again.")
+        react(repo, comment_id, "confused")
         raise
     seconds = time.time() - start
     log(f"verdict {result['verdict']} in {seconds:.0f}s: {len(result['blockers'])} blocker(s), "
         f"{len(result['majors'])} major(s), stats {result['stats']}")
-    status.set(render(pr, result, ctx, info, seconds))
+    publish_result(repo, number, pr, files, result, ctx, info, seconds, previous, prev_sha, check_id)
     react(repo, comment_id, "+1")
     return result
