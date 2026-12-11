@@ -1,0 +1,63 @@
+name: Runpod Code Review
+description: >-
+  Review pull requests with a panel of Inkling 2 Mini agents on Runpod Serverless. Reports only
+  blockers and majors. Reply /approve to merge or /fix to have it make the fix.
+author: Kilo-Loco
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  runpod-api-key:
+    description: Runpod API key that can call the Inkling endpoint (a restricted key scoped to it is best).
+    required: true
+  endpoint-id:
+    description: ID of your Inkling endpoint on Runpod (see endpoint/ in this repo to deploy one).
+    required: true
+  github-token:
+    description: Token for the GitHub API. The default job token is enough.
+    default: ${{ github.token }}
+  commands:
+    description: >-
+      Which work this step handles: any of review, approve, changes, fix. Lets one job review with
+      read-only permissions while another handles /approve and /fix.
+    default: review,approve,changes,fix
+  pr-number:
+    description: PR to review, for workflow_dispatch runs.
+    default: ""
+  allowed-associations:
+    description: Whose comments count as commands (GitHub author associations, comma-separated).
+    default: OWNER
+  merge-method:
+    description: How /approve merges (squash, merge or rebase). PRs made by /fix for forks always use merge.
+    default: squash
+  reasoning-effort:
+    description: Inkling reasoning effort for reviewers, 0.0 to 0.99. Higher is slower.
+    default: "0.3"
+
+runs:
+  using: composite
+  steps:
+    # The base branch only: the repo's own code gives the panel context. The PR's code is never
+    # checked out or run; it is read through the GitHub API.
+    - name: Check out the base branch for codebase context
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
+        path: .runpod-code-review-base
+        persist-credentials: false
+        token: ${{ inputs.github-token }}
+
+    - name: Run Runpod Code Review
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/src/main.py"
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        RUNPOD_API_KEY: ${{ inputs.runpod-api-key }}
+        INKLING_ENDPOINT_ID: ${{ inputs.endpoint-id }}
+        INKLING_COMMANDS: ${{ inputs.commands }}
+        INKLING_PR_NUMBER: ${{ inputs.pr-number }}
+        INKLING_ALLOWED_ASSOCIATIONS: ${{ inputs.allowed-associations }}
+        INKLING_MERGE_METHOD: ${{ inputs.merge-method }}
+        INKLING_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
+        INKLING_BASE_DIR: ${{ github.workspace }}/.runpod-code-review-base

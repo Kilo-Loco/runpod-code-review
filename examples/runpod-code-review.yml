@@ -1,0 +1,68 @@
+# Copy to .github/workflows/runpod-code-review.yml in your repo.
+#
+# Needs: a RUNPOD_API_KEY secret and an INKLING_ENDPOINT_ID variable (Settings → Secrets and
+# variables → Actions), and in Settings → Actions → General, "Allow GitHub Actions to create and
+# approve pull requests" for /fix on PRs from forks.
+name: Runpod Code Review
+
+on:
+  # pull_request_target so PRs from forks get reviewed too. Safe here because the action never
+  # checks out or runs the PR's code.
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review
+        required: true
+        type: number
+
+jobs:
+  # Reviews need no write access to code.
+  review:
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request && github.event.comment.author_association == 'OWNER' &&
+       startsWith(github.event.comment.body, '/review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    concurrency:
+      group: runpod-code-review-${{ github.event.pull_request.number || inputs.pr_number || github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: Kilo-Loco/runpod-code-review@v1
+        with:
+          runpod-api-key: ${{ secrets.RUNPOD_API_KEY }}
+          endpoint-id: ${{ vars.INKLING_ENDPOINT_ID }}
+          pr-number: ${{ inputs.pr_number }}
+          commands: review
+
+  # /approve merges and /fix pushes, so only this job can write.
+  commands:
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      github.event.comment.author_association == 'OWNER' &&
+      (startsWith(github.event.comment.body, '/approve') ||
+       startsWith(github.event.comment.body, '/changes') ||
+       startsWith(github.event.comment.body, '/fix'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    concurrency:
+      group: runpod-code-review-commands-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: Kilo-Loco/runpod-code-review@v1
+        with:
+          runpod-api-key: ${{ secrets.RUNPOD_API_KEY }}
+          endpoint-id: ${{ vars.INKLING_ENDPOINT_ID }}
+          commands: approve,changes,fix

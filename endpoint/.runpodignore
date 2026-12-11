@@ -1,0 +1,6 @@
+# Only main.py belongs in the Flash deployment.
+smoke_test.py
+README.md
+.env
+.env.example
+deploy.sh
