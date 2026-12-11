@@ -13,6 +13,7 @@ import time
 import urllib.error
 
 import fix
+import merge
 import panel
 from common import FIX_PR_MARKER, Status, clean, comment, env, gh, log, react
 from publish import latest_review
@@ -42,7 +43,7 @@ def changes(repo, number, comment_obj, note):
 def approve(repo, number, comment_obj, base_root):
     cid = comment_obj["id"]
     react(repo, cid, "eyes")
-    pr = gh(f"/repos/{repo}/pulls/{number}")
+    pr = merge.fresh(repo, number)
     if pr["state"] != "open":
         reply(repo, number, comment_obj, "This PR isn't open, so there's nothing to merge.")
         return
@@ -55,6 +56,11 @@ def approve(repo, number, comment_obj, base_root):
     if sha != pr["head"]["sha"]:
         reply(repo, number, comment_obj, f"Commits were pushed after the review (reviewed `{sha[:7]}`, now "
                               f"`{pr['head']['sha'][:7]}`), so I won't merge. Reply `/review`, then `/approve` again.")
+        react(repo, cid, "confused")
+        return
+    if merge.conflicting(pr):
+        reply(repo, number, comment_obj, f"This PR has merge conflicts with `{pr['base']['ref']}`, so it can't merge. "
+                                         "Reply `/fix` to have Inkling resolve them, then `/approve` the new review.")
         react(repo, cid, "confused")
         return
     if verdict == "BLOCKED":

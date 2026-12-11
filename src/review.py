@@ -4,6 +4,7 @@ import json
 import time
 
 import checks
+import merge
 import panel
 import publish
 from common import (COLD_START_NOTE, DRY_RUN, FINDINGS_MARKER, MAJORS_MARKER, REVIEW_MARKER, badges, clean,
@@ -76,6 +77,9 @@ def render(pr, result, ctx, info, seconds, previous=None, prev_sha=None):
     else:
         lines.append("Maintainer: **`/approve` won't merge while there are blockers.** Reply **`/fix`** to have "
                      "Inkling fix them, or **`/changes <note>`** to ask the author.")
+    if merge.conflicting(pr):
+        lines += ["", f"⚠️ **This PR has merge conflicts with `{pr['base']['ref']}`.** Reply **`/fix`** and Inkling will "
+                      "merge the branch in and resolve them, then check the result."]
     lines += ["", f"{REVIEW_MARKER} sha={sha} verdict={verdict} -->"]
     packed = base64.b64encode(json.dumps(blockers + majors).encode()).decode()
     lines.append(f"{FINDINGS_MARKER}{packed} -->")
@@ -108,7 +112,7 @@ def publish_result(repo, number, pr, files, result, ctx, info, seconds, previous
 def run(repo, number, comment_id="", base_root=None):
     """Review a PR. fix.py and commands.py call this for PRs this action opens or pushes to."""
     react(repo, comment_id, "eyes")
-    pr = gh(f"/repos/{repo}/pulls/{number}")
+    pr = merge.fresh(repo, number)
     if pr["state"] != "open" and not DRY_RUN:
         log("PR is not open; nothing to review")
         return None

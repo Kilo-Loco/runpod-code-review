@@ -135,6 +135,12 @@ The timeline only grows. Nothing the bot posted earlier is rewritten.
   (up to two rounds). `/approve` on a review with majors replies "Merged… fixing N majors" and
   turns that reply into a link to the follow-up PR.
 
+- **Merge conflicts.** The review says when a PR conflicts with its base branch, and `/approve`
+  won't try to merge it. `/fix` merges the base branch into the PR branch (a normal merge commit,
+  so history and authorship are kept) and has Inkling resolve only the conflicting hunks. It
+  refuses binary files, files deleted on one side, renames, and more than 6 conflicting files.
+  The panel checks the merge before it is pushed, like any other fix.
+
 ### House rules
 
 Add `.github/runpod-code-review.yml` to give the panel rules that aren't written down elsewhere.

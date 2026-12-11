@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 
 import checks
+import merge
 import panel
 import publish
 import review
@@ -30,8 +31,8 @@ from context import Base
 
 ALLOWED = {a.strip().upper() for a in (env("INKLING_ALLOWED_ASSOCIATIONS", "OWNER")).split(",") if a.strip()}
 EFFORT = float(env("INKLING_FIX_REASONING_EFFORT", "0.5"))
-MAX_TURNS = 12
-MAX_EDITS = 16
+MAX_TURNS = 18
+MAX_EDITS = 24
 MAX_EDIT_FILE_CHARS = 150_000
 MAX_THREAD_CHARS = 24_000
 MAX_TOKENS = 8_192
@@ -132,6 +133,15 @@ def editable_files(files):
             if f["status"] != "removed" and f.get("patch") and not f["filename"].startswith(".github/")]
 
 
+def show_diff(ws, plan, tgt):
+    text = ws.diff()
+    if plan:
+        note = (f"Merged `{tgt['base']['ref']}` into the branch: {len(plan['base_only'])} file(s) came straight from it, "
+                f"{len(plan['conflicted'])} conflict(s) resolved.")
+        return note + ("\n\n" + code_block(text, lang="diff") if text else "")
+    return code_block(text, lang="diff")
+
+
 def edit_agent(repo, ws, base, context, request, on_ready=None):
     """Let Inkling edit the workspace. Returns finish() arguments."""
     if not ws.editable:
@@ -178,7 +188,7 @@ def edit_agent(repo, ws, base, context, request, on_ready=None):
 # --------------------------------------------------------------------------- git
 
 
-def commit(repo, parent_sha, ws, message):
+def commit(repo, parent_sha, ws, message, extra_parents=(), extra_entries=()):
     """One commit on top of parent_sha, made in this repo through the API. Returns its sha."""
     parent = gh(f"/repos/{repo}/git/commits/{parent_sha}")
     changed = ws.changed()
@@ -188,9 +198,11 @@ def commit(repo, parent_sha, ws, message):
     for path, text in changed.items():
         blob = gh(f"/repos/{repo}/git/blobs", method="POST", body={"content": text, "encoding": "utf-8"})
         entries.append({"path": path, "mode": modes.get(path, "100644"), "type": "blob", "sha": blob["sha"]})
+    entries += list(extra_entries)
     new_tree = gh(f"/repos/{repo}/git/trees", method="POST", body={"base_tree": parent["tree"]["sha"], "tree": entries})
     new = gh(f"/repos/{repo}/git/commits", method="POST", body={
-        "message": message, "tree": new_tree["sha"], "parents": [parent_sha], "author": BOT_AUTHOR})
+        "message": message, "tree": new_tree["sha"], "parents": [parent_sha, *extra_parents],
+        "author": BOT_AUTHOR, "committer": BOT_AUTHOR})
     return new["sha"]
 
 
@@ -231,7 +243,8 @@ def find_fix_pr(repo, number):
 SELF_CHECK_ROUNDS = 2
 
 
-def self_check(repo, target, ws, parent_sha, message, base_ref, base_root, redo, previous, trusted_body=None):
+def self_check(repo, target, ws, parent_sha, message, base_ref, base_root, redo, previous, trusted_body=None,
+               extra_parents=(), extra_entries=()):
     """Commit the workspace, review that commit with the panel, and let the model fix what the panel
     finds before anyone sees it. Nothing is pushed or posted here: the commit is not on any branch.
 
@@ -240,7 +253,7 @@ def self_check(repo, target, ws, parent_sha, message, base_ref, base_root, redo,
     """
     finish = None
     for rnd in range(SELF_CHECK_ROUNDS + 1):
-        sha = commit(repo, parent_sha, ws, message)
+        sha = commit(repo, parent_sha, ws, message, extra_parents, extra_entries)
         started = time.time()
         try:
             cmp = gh(f"/repos/{repo}/compare/{urllib.parse.quote(base_ref)}...{sha}")
@@ -333,23 +346,51 @@ def run_fix(repo, number, comment_obj, request, base_root):
     status.set(fix_status(request, None, "⏳ Working on it…", COLD_START_NOTE))
     start = time.time()
     try:
+        plan, agent_request = None, request
+        tgt = merge.fresh(repo, target["number"])
+        if merge.conflicting(tgt):
+            try:
+                plan = merge.prepare(repo, tgt, read_repo)
+            except merge.Refuse as e:
+                status.set(fix_status(request, info, "🤷 I won't resolve these conflicts automatically",
+                                      f"{e}.\n\nMerge `{tgt['base']['ref']}` into the branch by hand, then reply `/review`."))
+                react(repo, comment_obj["id"], "confused")
+                return
+            for path, (ours, merged) in plan["texts"].items():
+                ws.original[path], ws.current[path] = ours, merged
+            ws.editable = sorted(set(ws.editable) | set(plan["conflicted"]))
+            asked = "" if request.startswith("Fix the blockers and majors") else f"\n\nThe maintainer also asked: {request}"
+            agent_request = (f"This branch conflicts with `{tgt['base']['ref']}`. I merged it in. "
+                             + (f"These files contain conflict markers (<<<<<<< this branch, =======, >>>>>>> {tgt['base']['ref']}): "
+                                f"{', '.join(plan['conflicted'])}. Resolve every conflict by keeping what both sides "
+                                "intended, with edit_file, until no markers remain. Don't change anything else."
+                                if plan["conflicted"] else "It merged cleanly; there is nothing to resolve.") + asked)
+            log(f"conflict mode: {plan['conflicted']}")
         commits = gh_paged(f"/repos/{repo}/pulls/{target['number']}/commits")
         hard, hints = checks.run(target, target_files, commits)
         ctx = panel.build_context(target, target_files, commits, base, hard, hints)
         thread = thread_text(repo, number, comment_obj["id"])
         if existing:
             thread += "\n" + thread_text(repo, existing["number"])
-        finish = edit_agent(repo, ws, base, f"{ctx['prompt']}\n\n<thread>\n{thread}\n</thread>", request, ready)
+        finish = edit_agent(repo, ws, base, f"{ctx['prompt']}\n\n<thread>\n{thread}\n</thread>", agent_request, ready)
+        left = [p for p in ((plan or {}).get("conflicted") or []) if merge.has_markers(ws.current[p])]
+        if left:
+            status.set(fix_status(request, info, "🤷 Couldn't finish resolving the conflicts",
+                                  f"Conflict markers are still in {', '.join(f'`{p}`' for p in left)}, so I pushed nothing. "
+                                  "Reply `/fix` to try again, or resolve it by hand."))
+            react(repo, comment_obj["id"], "confused")
+            return
         seconds = time.time() - start
         summary = clean(finish.get("summary"), 800)
         changed = ws.changed()
         log(f"fix: {len(changed)} file(s) changed in {seconds:.0f}s: {finish}")
-        if not changed:
+        if not changed and not plan:  # a merge is a change even when the files end up as the PR had them
             status.set(fix_status(request, info, "🤷 No change made", f"{summary}\n\nReply **`/fix <more detail>`** to try again."))
             react(repo, comment_obj["id"], "confused")
             return
-        diff = code_block(ws.diff(), lang="diff")
-        title = clean(finish.get("commit_title") or f"fix: changes requested in #{number}", 72)
+        diff = show_diff(ws, plan, tgt)
+        title = clean(finish.get("commit_title") or (f"Merge {tgt['base']['ref']} and resolve conflicts" if plan
+                                                     else f"fix: changes requested in #{number}"), 72)
         message = (f"{title}\n\n{clean(finish.get('summary'), 2000)}\n\n"
                    f"Requested by @{requester} in #{number}: {comment_obj.get('html_url', '')}\n"
                    f"Made by Inkling 2 Mini on Runpod Serverless.")
@@ -366,14 +407,16 @@ def run_fix(repo, number, comment_obj, request, base_root):
 
         def redo(listing):
             return edit_agent(repo, ws, base, f"{ctx['prompt']}\n\n<thread>\n{thread}\n</thread>",
-                              f"{request}\n\nI checked my own change with the review panel and it found problems. "
+                              f"{agent_request}\n\nI checked my own change with the review panel and it found problems. "
                               f"Fix these in the same files, keeping what already works:\n{listing}")
 
         sha, again, checked = self_check(repo, target, ws, parent, message, base_ref, base_root, redo, previous,
-                                         trusted_body=None)
+                                         trusted_body=None,
+                                         extra_parents=[plan["base_sha"]] if plan else (),
+                                         extra_entries=plan["base_only"] if plan else ())
         if again:
             summary = clean(again.get("summary"), 800)
-        diff = code_block(ws.diff(), lang="diff")
+        diff = show_diff(ws, plan, tgt)
         if same_repo or existing:
             ref = target["head"]["ref"]
             gh(f"/repos/{repo}/git/refs/heads/{urllib.parse.quote(ref)}", method="PATCH", body={"sha": sha, "force": False})
