@@ -156,7 +156,9 @@ def _endpoint(path, body=None, timeout=360, root=False):
         url + path,
         data=json.dumps(body).encode() if body is not None else None,
         method="POST" if body is not None else "GET",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        # Runpod's pod proxy (Cloudflare) rejects Python's default User-Agent with a 403 (error 1010).
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                 "User-Agent": "runpod-code-review"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
