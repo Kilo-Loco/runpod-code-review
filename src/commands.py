@@ -15,10 +15,10 @@ import urllib.error
 import fix
 import merge
 import panel
-from common import FIX_PR_MARKER, Status, clean, comment, env, gh, log, react
+from common import FIX_PR_MARKER, Status, clean, comment, env, gh, has, log, marker_re, react
 from publish import latest_review
 
-MERGE_METHOD = env("INKLING_MERGE_METHOD", "squash")
+MERGE_METHOD = env("RCR_MERGE_METHOD", "squash")
 
 
 def reply(repo, number, comment_obj, text):
@@ -71,7 +71,7 @@ def approve(repo, number, comment_obj, base_root):
 
     # Fix PRs keep the contributor's commits: a merge commit keeps their authorship, and GitHub
     # marks their original PR as merged once its commits are in the base branch.
-    is_fix_pr = panel.is_bot_fix_pr(pr) and FIX_PR_MARKER in (pr.get("body") or "")
+    is_fix_pr = panel.is_bot_fix_pr(pr) and has(FIX_PR_MARKER, pr.get("body"))
     method = "merge" if is_fix_pr else MERGE_METHOD
     try:
         merged = gh(f"/repos/{repo}/pulls/{number}/merge", method="PUT", body={"sha": sha, "merge_method": method})
@@ -84,7 +84,7 @@ def approve(repo, number, comment_obj, base_root):
     log(f"merged {repo}#{number} at {sha[:7]} ({method})")
 
     if is_fix_pr:
-        m = re.search(re.escape(FIX_PR_MARKER) + r"(\d+) -->", pr.get("body") or "")
+        m = re.search(marker_re(FIX_PR_MARKER) + r"(\d+) -->", pr.get("body") or "")
         original = int(m.group(1))
         comment(repo, original, f"Merged in #{number}, with your commits and a few fixes on top. "
                                 "Thank you for the contribution!")

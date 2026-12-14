@@ -13,13 +13,13 @@ import json
 import re
 import urllib.error
 
-from common import BOT, DRY_RUN, FINDINGS_MARKER, GH_API, REVIEW_MARKER, MAJORS_MARKER, gh, gh_paged, log
+from common import BOT, DRY_RUN, FINDINGS_MARKER, GH_API, REVIEW_MARKER, MAJORS_MARKER, gh, gh_paged, has, log, marker_re
 
 CHECK_NAME = "Runpod code review"
-FINDING_MARKER = "<!-- inkling-finding"
-REVIEW_RE = re.compile(re.escape(REVIEW_MARKER) + r" sha=([0-9a-f]{40}) verdict=([A-Z_]+) -->")
-FINDINGS_RE = re.compile(re.escape(FINDINGS_MARKER) + r"([A-Za-z0-9+/=]+) -->")
-MAJORS_RE = re.compile(re.escape(MAJORS_MARKER) + r"([A-Za-z0-9+/=]+) -->")
+FINDING_MARKER = "<!-- rcr-finding"
+REVIEW_RE = re.compile(marker_re(REVIEW_MARKER) + r" sha=([0-9a-f]{40}) verdict=([A-Z_]+) -->")
+FINDINGS_RE = re.compile(marker_re(FINDINGS_MARKER) + r"([A-Za-z0-9+/=]+) -->")
+MAJORS_RE = re.compile(marker_re(MAJORS_MARKER) + r"([A-Za-z0-9+/=]+) -->")
 CONCLUSION = {"READY": "success", "FOLLOWUP": "neutral", "BLOCKED": "failure"}
 
 
@@ -155,7 +155,7 @@ def resolve_threads(repo, number, prev_sha, resolved):
         data = gh(f"{GH_API}/graphql", method="POST", body={"query": q, "variables": {"o": owner, "r": name, "n": number}})
         for t in data["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]:
             body = (t["comments"]["nodes"] or [{}])[0].get("body") or ""
-            if not t["isResolved"] and FINDING_MARKER in body and any(w in body for w in wanted):
+            if not t["isResolved"] and has(FINDING_MARKER, body) and any(w in body for w in wanted):
                 gh(f"{GH_API}/graphql", method="POST", body={
                     "query": "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}",
                     "variables": {"id": t["id"]}})

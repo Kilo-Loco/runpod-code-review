@@ -12,10 +12,11 @@ the automated checks are BLOCKERs no matter what the panel says.
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from common import BOT, FIX_PR_MARKER, FOLLOWUP_MARKER, chat, defang, env, get_file, log, parse_json, read_remote, tool_args
+from common import (BOT, FIX_PR_MARKER, FOLLOWUP_MARKER, chat, defang, env, get_file, has, log, parse_json,
+                    read_remote, tool_args)
 
-EFFORT = (env("INKLING_REASONING_EFFORT"), 0.3)  # (your setting, default for Inkling models)
-JUDGE_EFFORT = (env("INKLING_JUDGE_REASONING_EFFORT"), 0.5)
+EFFORT = (env("RCR_REASONING_EFFORT"), 0.3)  # (your setting, default for Inkling models)
+JUDGE_EFFORT = (env("RCR_JUDGE_REASONING_EFFORT"), 0.5)
 MAX_TURNS = 5             # tool-calling rounds per reviewer
 MAX_TOOL_CALLS = 8        # lookups per reviewer
 MAX_TOKENS = 4_096        # per model call; the model card warns about long reasoning loops
@@ -147,7 +148,7 @@ proposed finding."""
 
 def is_bot_fix_pr(pr):
     body = pr.get("body") or ""
-    return pr["user"]["login"] == BOT and (FIX_PR_MARKER in body or FOLLOWUP_MARKER in body)
+    return pr["user"]["login"] == BOT and (has(FIX_PR_MARKER, body) or has(FOLLOWUP_MARKER, body))
 
 
 def diff_text(files):

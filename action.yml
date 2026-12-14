@@ -67,12 +67,12 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         RUNPOD_API_KEY: ${{ inputs.runpod-api-key }}
-        INKLING_ENDPOINT_ID: ${{ inputs.endpoint-id }}
-        INKLING_BASE_URL: ${{ inputs.base-url }}
-        INKLING_MODEL: ${{ inputs.model }}
-        INKLING_COMMANDS: ${{ inputs.commands }}
-        INKLING_PR_NUMBER: ${{ inputs.pr-number }}
-        INKLING_ALLOWED_ASSOCIATIONS: ${{ inputs.allowed-associations }}
-        INKLING_MERGE_METHOD: ${{ inputs.merge-method }}
-        INKLING_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
-        INKLING_BASE_DIR: ${{ github.workspace }}/.runpod-code-review-base
+        RCR_ENDPOINT_ID: ${{ inputs.endpoint-id }}
+        RCR_BASE_URL: ${{ inputs.base-url }}
+        RCR_MODEL: ${{ inputs.model }}
+        RCR_COMMANDS: ${{ inputs.commands }}
+        RCR_PR_NUMBER: ${{ inputs.pr-number }}
+        RCR_ALLOWED_ASSOCIATIONS: ${{ inputs.allowed-associations }}
+        RCR_MERGE_METHOD: ${{ inputs.merge-method }}
+        RCR_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
+        RCR_BASE_DIR: ${{ github.workspace }}/.runpod-code-review-base

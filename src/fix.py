@@ -5,9 +5,9 @@ create files, touch .github/, or run anything. This script, not the model, decid
 committed and where:
 
   PR from this repo            commit on the PR's own branch
-  PR from a fork, first /fix   new branch inkling/fix-<n> with every commit from the PR, and a fix PR
+  PR from a fork, first /fix   new branch runpod-review/fix-<n> with every commit from the PR, and a fix PR
   PR from a fork, again        commit on the open fix PR's branch (no second fix PR)
-  follow-up after a merge      new branch inkling/followup-<n> from the merge commit, and a PR
+  follow-up after a merge      new branch runpod-review/followup-<n> from the merge commit, and a PR
 
 Every result is reviewed by the panel in the same job: pushes and PRs made with the Actions token
 don't start other workflows.
@@ -25,12 +25,12 @@ import panel
 import publish
 import review
 from common import (BOT, BOT_AUTHOR, COLD_START_NOTE, DRY_RUN, FIX_MARKER, FIX_PR_MARKER, FOLLOWUP_MARKER,
-                    Status, badges, chat, clean, code_block, comment, endpoint_info, env, model_name, get_file, gh, gh_paged,
+                    Status, badges, chat, clean, code_block, comment, endpoint_info, env, has, model_name, get_file, gh, gh_paged,
                     defang, log, react, safe_path, tool_args)
 from context import Base
 
-ALLOWED = {a.strip().upper() for a in (env("INKLING_ALLOWED_ASSOCIATIONS", "OWNER")).split(",") if a.strip()}
-EFFORT = (env("INKLING_FIX_REASONING_EFFORT"), 0.5)
+ALLOWED = {a.strip().upper() for a in (env("RCR_ALLOWED_ASSOCIATIONS", "OWNER")).split(",") if a.strip()}
+EFFORT = (env("RCR_FIX_REASONING_EFFORT"), 0.5)
 MAX_TURNS = 18
 MAX_EDITS = 24
 MAX_EDIT_FILE_CHARS = 150_000
@@ -233,7 +233,7 @@ def open_pr(repo, branch, base_ref, title, body, draft=False):
 def find_fix_pr(repo, number):
     """The open fix PR this action made for fork PR #number, if any."""
     for p in gh_paged(f"/repos/{repo}/pulls?state=open"):
-        if p["user"]["login"] == BOT and f"{FIX_PR_MARKER}{number} -->" in (p.get("body") or ""):
+        if p["user"]["login"] == BOT and has(f"{FIX_PR_MARKER}{number} -->", p.get("body")):
             return p
     return None
 
@@ -298,7 +298,7 @@ def thread_text(repo, number, skip_comment_id=None):
     items = []
     for c in gh_paged(f"/repos/{repo}/issues/{number}/comments"):
         body = c.get("body") or ""
-        if c["id"] == skip_comment_id or FIX_MARKER in body or "status=pending" in body or "status=failed" in body:
+        if c["id"] == skip_comment_id or has(FIX_MARKER, body) or "status=pending" in body or "status=failed" in body:
             continue
         items.append((c["created_at"], who(c), body))
     for r in gh_paged(f"/repos/{repo}/pulls/{number}/reviews"):
@@ -424,7 +424,7 @@ def run_fix(repo, number, comment_obj, request, base_root):
             status.set(fix_status(request, info, f"✅ Pushed `{sha[:7]}` to {where}",
                                   f"{summary}\n\n{diff}\n\nThe panel checked this commit before it was pushed; its review of {where} follows."))
         else:
-            branch = free_branch(repo, f"inkling/fix-{number}")
+            branch = free_branch(repo, f"runpod-review/fix-{number}")
             gh(f"/repos/{repo}/git/refs", method="POST", body={"ref": f"refs/heads/{branch}", "sha": sha})
             author = pr["user"]["login"]
             body = (f"## Contributed by @{author} in #{number}\n\n"
@@ -497,7 +497,7 @@ def open_followup(repo, merged, majors, merge_sha, base_root, status=None):
                 finish = again
             summary = clean(finish.get("summary"), 800)
             still_blocked = bool(checked and checked[0]["verdict"] == "BLOCKED")
-            branch = free_branch(repo, f"inkling/followup-{number}")
+            branch = free_branch(repo, f"runpod-review/followup-{number}")
             gh(f"/repos/{repo}/git/refs", method="POST", body={"ref": f"refs/heads/{branch}", "sha": sha})
             body = (f"Follow-up to #{number}: fixes the majors from its review.\n\n{listing}\n\n**The fix:** {summary}\n\n"
                     f"{code_block(ws.diff(), lang='diff')}\n\n{FOLLOWUP_MARKER}{number} -->")

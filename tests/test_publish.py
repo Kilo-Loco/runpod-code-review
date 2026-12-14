@@ -1,6 +1,6 @@
 import base64, json, os, sys, unittest, urllib.error
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-os.environ.update(RUNPOD_API_KEY="k", INKLING_ENDPOINT_ID="abc", INKLING_MODEL="org/Inkling-2-Mini")
+os.environ.update(RUNPOD_API_KEY="k", RCR_ENDPOINT_ID="abc", RCR_MODEL="org/Inkling-2-Mini")
 import common, publish, review
 
 PATCH = "@@ -1,3 +1,4 @@\n a\n-b\n+B\n+C\n d\n@@ -10,2 +11,2 @@\n x\n+y"

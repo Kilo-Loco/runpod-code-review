@@ -5,7 +5,7 @@
   workflow_dispatch with a PR number                                       review
   issue_comment on a PR from an allowed account: /review /approve /changes /fix
 
-Local test, posting nothing and pushing nothing (needs RUNPOD_API_KEY, INKLING_ENDPOINT_ID and a
+Local test, posting nothing and pushing nothing (needs RUNPOD_API_KEY, RCR_ENDPOINT_ID and a
 GITHUB_TOKEN that can read the repo):
   python3 src/main.py --dry-run review --repo OWNER/REPO --pr 49 --base path/to/checkout
   python3 src/main.py --dry-run fix --repo OWNER/REPO --pr 49 --request "fix the Makefile issue" --base ...
@@ -47,8 +47,8 @@ def main():
     with open(env("GITHUB_EVENT_PATH")) as f:
         event = json.load(f)
     repo = env("GITHUB_REPOSITORY")
-    base = env("INKLING_BASE_DIR")
-    enabled = {c.strip().lower() for c in env("INKLING_COMMANDS", "review,approve,changes,fix").split(",")}
+    base = env("RCR_BASE_DIR")
+    enabled = {c.strip().lower() for c in env("RCR_COMMANDS", "review,approve,changes,fix").split(",")}
 
     if event_name in ("pull_request_target", "pull_request"):
         pr = event["pull_request"]
@@ -59,7 +59,7 @@ def main():
         return
 
     if event_name == "workflow_dispatch":
-        number = env("INKLING_PR_NUMBER") or (event.get("inputs") or {}).get("pr_number")
+        number = env("RCR_PR_NUMBER") or (event.get("inputs") or {}).get("pr_number")
         if not number:
             sys.exit("workflow_dispatch needs a PR number: set the action's pr-number input")
         review.run(repo, int(number), base_root=base)

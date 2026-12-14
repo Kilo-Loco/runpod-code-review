@@ -15,19 +15,37 @@ GH_API = os.environ.get("GITHUB_API_URL") or "https://api.github.com"
 BOT = "github-actions[bot]"
 BOT_AUTHOR = {"name": "github-actions[bot]", "email": "41898282+github-actions[bot]@users.noreply.github.com"}
 
-REVIEW_MARKER = "<!-- inkling-review"      # the review comment; sha= and verdict= follow
-MAJORS_MARKER = "<!-- inkling-majors "     # base64 JSON of the majors, for the follow-up PR
-FINDINGS_MARKER = "<!-- inkling-findings "  # base64 JSON of every kept finding, for the next review
-FIX_MARKER = "<!-- inkling-fix"            # a /fix status comment
-FIX_PR_MARKER = "<!-- inkling-fix-pr for="  # body of a fix PR made for a fork PR
-FOLLOWUP_MARKER = "<!-- inkling-followup for="
+# Hidden markers the bot puts in its own comments. Earlier versions wrote "inkling-..." instead of
+# "rcr-..."; variants() lets every lookup still find comments made by those.
+REVIEW_MARKER = "<!-- rcr-review"           # the review comment; sha= and verdict= follow
+MAJORS_MARKER = "<!-- rcr-majors "          # base64 JSON of the majors (old format, still read)
+FINDINGS_MARKER = "<!-- rcr-findings "      # base64 JSON of every kept finding, for the next review
+FIX_MARKER = "<!-- rcr-fix"                 # a /fix status comment
+FIX_PR_MARKER = "<!-- rcr-fix-pr for="      # body of a fix PR made for a fork PR
+FOLLOWUP_MARKER = "<!-- rcr-followup for="
 
-DRY_RUN = "--dry-run" in sys.argv or os.environ.get("INKLING_DRY_RUN") == "1"
+
+def variants(marker):
+    return [marker, marker.replace("<!-- rcr-", "<!-- inkling-", 1)]
+
+
+def has(marker, text):
+    """Is this marker (new or old spelling) in the text?"""
+    return any(v in (text or "") for v in variants(marker))
+
+
+def marker_re(marker):
+    """Regex source that matches the marker in either spelling."""
+    return "(?:" + "|".join(re.escape(v) for v in variants(marker)) + ")"
+
+DRY_RUN = "--dry-run" in sys.argv or os.environ.get("RCR_DRY_RUN") == "1"
 MAX_FILE_CHARS = 20_000
 
 
 def env(name, default=None):
     value = os.environ.get(name)
+    if value in (None, "") and name.startswith("RCR_"):
+        value = os.environ.get("INKLING_" + name[4:])  # old name, still accepted
     return value if value not in (None, "") else default
 
 
@@ -133,11 +151,11 @@ class Status:
 
 
 def base_url():
-    """The OpenAI-compatible base URL: INKLING_BASE_URL, else a Runpod load-balanced endpoint's."""
-    url = env("INKLING_BASE_URL")
+    """The OpenAI-compatible base URL: RCR_BASE_URL, else a Runpod load-balanced endpoint's."""
+    url = env("RCR_BASE_URL")
     if url:
         return url.rstrip("/")
-    endpoint_id = env("INKLING_ENDPOINT_ID")
+    endpoint_id = env("RCR_ENDPOINT_ID")
     if not endpoint_id:
         sys.exit("set endpoint-id (or base-url) and runpod-api-key")
     return f"https://{endpoint_id}.api.runpod.ai/v1"
@@ -169,7 +187,7 @@ _model = {}
 
 def model_id():
     """The model to ask for: the `model` input, else the first one the endpoint lists. None until known."""
-    name = env("INKLING_MODEL") or _model.get("id")
+    name = env("RCR_MODEL") or _model.get("id")
     if name:
         return name
     try:

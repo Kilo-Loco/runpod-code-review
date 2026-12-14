@@ -1,7 +1,7 @@
 import os, sys, unittest, urllib.error
 from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-os.environ.update(RUNPOD_API_KEY="k", INKLING_ENDPOINT_ID="abc", INKLING_MODEL="org/Inkling-2-Mini")
+os.environ.update(RUNPOD_API_KEY="k", RCR_ENDPOINT_ID="abc", RCR_MODEL="org/Inkling-2-Mini")
 import checks, common, merge
 
 
@@ -49,12 +49,12 @@ class Endpoint(unittest.TestCase):
 
     def test_base_url_from_endpoint_id_or_explicit(self):
         self.assertEqual(common.base_url(), "https://abc.api.runpod.ai/v1")
-        os.environ["INKLING_BASE_URL"] = "https://api.runpod.ai/v2/xyz/openai/v1/"
+        os.environ["RCR_BASE_URL"] = "https://api.runpod.ai/v2/xyz/openai/v1/"
         self.assertEqual(common.base_url(), "https://api.runpod.ai/v2/xyz/openai/v1")
 
     def test_model_comes_from_input_or_the_endpoint_listing(self):
         self.assertEqual(common.model_name(), "Inkling 2 Mini")
-        del os.environ["INKLING_MODEL"]
+        del os.environ["RCR_MODEL"]
         with mock.patch.object(common, "_endpoint", return_value={"data": [{"id": "meta/Llama-3.1-70B"}]}):
             self.assertEqual(common.model_id(), "meta/Llama-3.1-70B")
             self.assertEqual(common.model_name(), "Llama 3.1 70B")
@@ -62,7 +62,7 @@ class Endpoint(unittest.TestCase):
     def test_reasoning_effort_only_for_inkling_unless_set(self):
         self.assertEqual(common.resolve_effort((None, 0.3)), 0.3)
         self.assertEqual(common.resolve_effort(("0.7", 0.3)), 0.7)
-        os.environ["INKLING_MODEL"] = "meta/Llama-3.1-70B"
+        os.environ["RCR_MODEL"] = "meta/Llama-3.1-70B"
         self.assertIsNone(common.resolve_effort((None, 0.3)))
         self.assertEqual(common.resolve_effort(("0.7", 0.3)), 0.7)
 
@@ -71,7 +71,7 @@ class Endpoint(unittest.TestCase):
         ok = {"choices": [{"finish_reason": "stop"}]}
         with mock.patch.object(common, "_endpoint", side_effect=lambda p, b=None, **k: sent.append(b) or ok):
             common.chat({"messages": []}, (None, 0.3))
-            os.environ["INKLING_MODEL"] = "meta/Llama-3.1-70B"
+            os.environ["RCR_MODEL"] = "meta/Llama-3.1-70B"
             common.chat({"messages": []}, (None, 0.3))
         self.assertEqual(sent[0]["model"], "org/Inkling-2-Mini")
         self.assertEqual(sent[0]["chat_template_kwargs"], {"reasoning_effort": 0.3})
@@ -83,6 +83,27 @@ class Endpoint(unittest.TestCase):
         line = common.badges({"unavailable": True})
         self.assertNotIn("GPU", line)
         self.assertIn("Inkling 2 Mini", line)
+
+
+class Markers(unittest.TestCase):
+    def test_old_spelling_of_every_marker_is_still_found(self):
+        for m in (common.REVIEW_MARKER, common.FIX_MARKER, common.FIX_PR_MARKER, common.FOLLOWUP_MARKER):
+            self.assertTrue(common.has(m, f"x {m} y"))
+            self.assertTrue(common.has(m, "x " + m.replace("rcr-", "inkling-") + " y"))
+        self.assertFalse(common.has(common.FIX_MARKER, "nothing here"))
+
+    def test_old_review_comment_is_parsed(self):
+        import publish
+        old = f"<!-- inkling-review sha={'a' * 40} verdict=READY -->"
+        m = publish.REVIEW_RE.search(old)
+        self.assertEqual((m.group(1), m.group(2)), ("a" * 40, "READY"))
+
+    def test_old_env_names_still_work(self):
+        os.environ["INKLING_COMMANDS"] = "review"
+        try:
+            self.assertEqual(common.env("RCR_COMMANDS"), "review")
+        finally:
+            del os.environ["INKLING_COMMANDS"]
 
 
 class Merge(unittest.TestCase):
