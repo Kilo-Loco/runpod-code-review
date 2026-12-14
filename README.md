@@ -1,36 +1,49 @@
 # Runpod Code Review
 
-A GitHub Action that reviews every pull request with a panel of AI reviewers
-([Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) on your own Runpod endpoint),
-checked against your codebase and rules. It reports only what should stop a merge:
+A GitHub Action that reviews every pull request with a panel of AI reviewers running on **your own
+Runpod endpoint**, checked against your codebase and rules. It reports only what should stop a merge:
 
 - 🛑 **Blocker**: must not enter the codebase (vulnerability, leaked secret, broken build, breaks your rules).
 - 🟠 **Major**: fine to merge if a follow-up PR fixes it right away.
 
-No nits, no style comments. You then answer with one line, even from the GitHub phone app:
+No nits, no style comments. Then you answer with one line, even from the GitHub phone app:
 
 | Reply | What happens |
 |---|---|
 | `/approve` | Merges the reviewed commit. Refused while there are blockers. With majors, it also opens a follow-up PR that fixes them |
-| `/fix <what to change>` | The bot makes the fix itself, reviews its own change, and pushes it. Also resolves merge conflicts. Contributors keep their commit credit |
+| `/fix <what to change>` | The bot makes the fix, reviews its own change, and pushes it. Also resolves merge conflicts. Contributors keep their commit credit |
 | `/changes <note>` | Requests changes with your note |
 | `/review` | Reviews the PR now |
 
 ## Setup
 
-You need a [Runpod](https://runpod.io) account, the [GitHub CLI](https://cli.github.com) (logged in) and [uv](https://docs.astral.sh/uv).
+**1. Have a Runpod endpoint** that serves a chat model through an OpenAI-compatible API with tool
+calling (vLLM does). Use your own, or deploy ours (Inkling 2 Mini on one GPU) with step 2.
+
+**2. Run the setup script** (needs the [GitHub CLI](https://cli.github.com), logged in):
 
 ```bash
 git clone https://github.com/Kilo-Loco/runpod-code-review && cd runpod-code-review
-./setup.sh OWNER/REPO
+./setup.sh OWNER/REPO                                                   # deploys our endpoint (also needs uv)
+ENDPOINT_ID=<id> ./setup.sh OWNER/REPO                                  # your load-balanced endpoint
+BASE_URL=https://api.runpod.ai/v2/<id>/openai/v1 ./setup.sh OWNER/REPO  # your vLLM serverless endpoint
 ```
 
-It deploys the model endpoint, then adds the secret, variable, repo setting and workflow file. The one
-thing you do is paste a **Restricted** Runpod API key (Settings → API Keys, Read/Write on the new
-endpoint only) when asked. Open a PR to try it.
+It sets the variable, the repo setting and the workflow file, and asks you to paste a **Restricted**
+Runpod API key (Settings → API Keys, Read/Write on that endpoint only). Open a PR to try it.
 
-Already have an endpoint? `INKLING_ENDPOINT_ID=<id> ./setup.sh OWNER/REPO` skips the deploy.
-Reusing one endpoint for several repos is fine.
+**Or do it by hand:** add a `RUNPOD_API_KEY` secret and a `RUNPOD_ENDPOINT_ID` (or `RUNPOD_BASE_URL`)
+variable, turn on Settings → Actions → General → *Allow GitHub Actions to create and approve pull
+requests*, and copy [examples/runpod-code-review.yml](examples/runpod-code-review.yml) to
+`.github/workflows/`. The step that matters:
+
+```yaml
+- uses: Kilo-Loco/runpod-code-review@v1
+  with:
+    runpod-api-key: ${{ secrets.RUNPOD_API_KEY }}
+    endpoint-id: ${{ vars.RUNPOD_ENDPOINT_ID }}   # or base-url: ${{ vars.RUNPOD_BASE_URL }}
+    # model: meta-llama/Llama-3.3-70B-Instruct    # default: the first model the endpoint lists
+```
 
 **Public repo?** GitHub blocks `pull_request_target` until an Actions policy allows it:
 Settings → Actions → Policies, add `.github/workflows/runpod-code-review.yml` with the events
@@ -39,11 +52,14 @@ automatically, but `/review` works.
 
 ## Good to know
 
+- **Pick a capable model.** Reviews call tools and return structured JSON, so it needs tool calling and
+  JSON-schema output. Larger models give better reviews. Reasoning models can get a
+  `reasoning-effort` input (0.0–0.99); other models are sent no extra parameters.
 - **Only the repo owner's comments are commands.** Change it with the `allowed-associations` input.
 - **The PR's code is never run or checked out.** Only your base branch is read for context, and
   reviewers have read-only tools. `/fix` can only edit files the PR already changes.
-- **Cost and speed.** The endpoint scales to zero, so you pay only while it reviews. A review takes
-  1–2 minutes; the first one after idle takes about 4 for the cold start.
+- **Cost and speed.** Endpoints that scale to zero cost nothing idle. A review takes 1–2 minutes warm;
+  after idle, add your endpoint's cold start (about 4 minutes for ours).
 - **It's a triage aid, not a security guarantee.** You still press `/approve`.
 - **Pin a commit for repos you care about.** The jobs hold your Runpod key and write access, so use
   `Kilo-Loco/runpod-code-review@<full commit sha>` instead of `@v1`.
@@ -51,4 +67,4 @@ automatically, but `/review` works.
   `- All database access goes through src/db/`. Breaking one is a blocker. `CONTRIBUTING.md`,
   `ARCHITECTURE.md` and `AGENTS.md` are read automatically.
 
-MIT license. Other inputs are listed in [action.yml](action.yml).
+MIT license. All inputs are listed in [action.yml](action.yml).

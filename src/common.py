@@ -1,4 +1,4 @@
-"""Shared helpers: the GitHub API, the Inkling endpoint on Runpod, and comment formatting.
+"""Shared helpers: the GitHub API, the model endpoint on Runpod, and comment formatting.
 
 Standard library only, so the action installs nothing on the runner.
 """
@@ -132,12 +132,28 @@ class Status:
 # --------------------------------------------------------------------------- Inkling endpoint
 
 
-def _endpoint(path, body=None, timeout=360):
-    key, endpoint_id = env("RUNPOD_API_KEY"), env("INKLING_ENDPOINT_ID")
-    if not key or not endpoint_id:
-        sys.exit("RUNPOD_API_KEY and INKLING_ENDPOINT_ID must be set")
+def base_url():
+    """The OpenAI-compatible base URL: INKLING_BASE_URL, else a Runpod load-balanced endpoint's."""
+    url = env("INKLING_BASE_URL")
+    if url:
+        return url.rstrip("/")
+    endpoint_id = env("INKLING_ENDPOINT_ID")
+    if not endpoint_id:
+        sys.exit("set endpoint-id (or base-url) and runpod-api-key")
+    return f"https://{endpoint_id}.api.runpod.ai/v1"
+
+
+def _endpoint(path, body=None, timeout=360, root=False):
+    """Call the endpoint. `path` is under the base URL (/chat/completions, /models); root=True is
+    relative to the base URL without its /v1, for server-specific routes such as /info."""
+    key = env("RUNPOD_API_KEY")
+    if not key:
+        sys.exit("runpod-api-key must be set")
+    url = base_url()
+    if root:
+        url = url.removesuffix("/v1")
     req = urllib.request.Request(
-        f"https://{endpoint_id}.api.runpod.ai{path}",
+        url + path,
         data=json.dumps(body).encode() if body is not None else None,
         method="POST" if body is not None else "GET",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -146,13 +162,51 @@ def _endpoint(path, body=None, timeout=360):
         return json.loads(r.read())
 
 
+_model = {}
+
+
+def model_id():
+    """The model to ask for: the `model` input, else the first one the endpoint lists. None until known."""
+    name = env("INKLING_MODEL") or _model.get("id")
+    if name:
+        return name
+    try:
+        listed = _endpoint("/models", timeout=30).get("data") or []
+        if listed:
+            _model["id"] = listed[0].get("id")
+    except Exception as e:
+        log(f"could not list models yet: {str(e)[:100]}")
+    return _model.get("id")
+
+
+def model_name():
+    """A readable name for comments: 'org/Inkling-2-Mini' -> 'Inkling 2 Mini'."""
+    name = (model_id() or "").rsplit("/", 1)[-1].replace("-", " ").replace("_", " ").strip()
+    return name or "AI model"
+
+
+def resolve_effort(effort, model=None):
+    """Reasoning effort to send, or None. `effort` is a value, or (value, default for Inkling models);
+    other models get no reasoning parameter unless you set one."""
+    explicit, fallback = effort if isinstance(effort, tuple) else (effort, None)
+    if explicit not in (None, ""):
+        return float(explicit)
+    return fallback if "inkling" in (model or model_id() or "").lower() else None
+
+
 def chat(body, effort, label="", attempts=30, delay=20):
     """POST /v1/chat/completions, retrying through a cold start (the first call can take minutes)."""
-    body = {**body, "chat_template_kwargs": {"reasoning_effort": effort}}
     started = time.time()
     for i in range(attempts):
         try:
-            resp = _endpoint("/v1/chat/completions", body)
+            body = {k: v for k, v in body.items() if k not in ("model", "chat_template_kwargs")}
+            model = model_id()
+            if model:
+                body["model"] = model
+            level = resolve_effort(effort, model)
+            if level is not None:
+                body["chat_template_kwargs"] = {"reasoning_effort": level}
+            resp = _endpoint("/chat/completions", body)
             if "choices" not in resp:
                 raise RuntimeError(f"endpoint error: {json.dumps(resp)[:300]}")
             break
@@ -165,7 +219,7 @@ def chat(body, effort, label="", attempts=30, delay=20):
             log(f"{label} model not ready ({i + 1}/{attempts}): {str(e)[:150]}")
         time.sleep(delay)
     else:
-        sys.exit("the Inkling endpoint never became ready")
+        sys.exit("the model endpoint never became ready")
     usage = resp.get("usage") or {}
     reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
     log(f"{label} model call: {time.time() - started:.0f}s, finish={resp['choices'][0].get('finish_reason')}, "
@@ -174,12 +228,13 @@ def chat(body, effort, label="", attempts=30, delay=20):
 
 
 def endpoint_info():
-    """GET /info: the GPU this run uses. Best effort; call once a worker is warm."""
+    """GET /info: the GPU this run uses, if the endpoint offers it (the one in endpoint/ does).
+    Best effort; call once a worker is warm."""
     try:
-        return _endpoint("/info", timeout=30)
+        return _endpoint("/info", timeout=30, root=True)
     except Exception as e:
         log(f"no endpoint info: {str(e)[:150]}")
-        return {}
+        return {"unavailable": True}
 
 
 def parse_json(content):
@@ -240,9 +295,12 @@ def badges(info=None, seconds=None, extra=None):
         name = gpus[0]["name"].removeprefix("NVIDIA ").removesuffix(" Server Edition")
         gpu = f"{len(gpus)}× {name}" if len(gpus) > 1 else name
         gpu = f"⚡ {gpu} · {gpus[0]['memory_gb']} GB"
+    elif (info or {}).get("unavailable"):
+        gpu = None
     else:
         gpu = "⚡ starting a GPU worker…"
-    parts = ["🧠 Inkling 2 Mini", gpu, "☁️ Runpod Serverless"]
+    parts = [f"🧠 {model_name()}", gpu, "☁️ Runpod Serverless" if "runpod" in base_url() else None]
+    parts = [p for p in parts if p]
     if extra:
         parts.append(extra)
     if seconds is not None:
@@ -250,4 +308,4 @@ def badges(info=None, seconds=None, extra=None):
     return " · ".join(f"`{p}`" for p in parts)
 
 
-COLD_START_NOTE = "Waking a GPU worker on Runpod (about 4 minutes from cold, seconds if it's warm)."
+COLD_START_NOTE = "Waking a GPU worker (a cold start can take a few minutes; seconds if it's warm)."

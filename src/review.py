@@ -76,9 +76,9 @@ def render(pr, result, ctx, info, seconds, previous=None, prev_sha=None):
                      "majors, or **`/fix`** to fix them here first.")
     else:
         lines.append("Maintainer: **`/approve` won't merge while there are blockers.** Reply **`/fix`** to have "
-                     "Inkling fix them, or **`/changes <note>`** to ask the author.")
+                     "the bot fix them, or **`/changes <note>`** to ask the author.")
     if merge.conflicting(pr):
-        lines += ["", f"⚠️ **This PR has merge conflicts with `{pr['base']['ref']}`.** Reply **`/fix`** and Inkling will "
+        lines += ["", f"⚠️ **This PR has merge conflicts with `{pr['base']['ref']}`.** Reply **`/fix`** and the bot will "
                       "merge the branch in and resolve them, then check the result."]
     lines += ["", f"{REVIEW_MARKER} sha={sha} verdict={verdict} -->"]
     packed = base64.b64encode(json.dumps(blockers + majors).encode()).decode()

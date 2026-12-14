@@ -14,8 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from common import BOT, FIX_PR_MARKER, FOLLOWUP_MARKER, chat, defang, env, get_file, log, parse_json, read_remote, tool_args
 
-EFFORT = float(env("INKLING_REASONING_EFFORT", "0.3"))
-JUDGE_EFFORT = float(env("INKLING_JUDGE_REASONING_EFFORT", "0.5"))
+EFFORT = (env("INKLING_REASONING_EFFORT"), 0.3)  # (your setting, default for Inkling models)
+JUDGE_EFFORT = (env("INKLING_JUDGE_REASONING_EFFORT"), 0.5)
 MAX_TURNS = 5             # tool-calling rounds per reviewer
 MAX_TOOL_CALLS = 8        # lookups per reviewer
 MAX_TOKENS = 4_096        # per model call; the model card warns about long reasoning loops

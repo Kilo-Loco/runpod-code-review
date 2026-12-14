@@ -1,7 +1,10 @@
 #!/bin/sh
 # One-command setup: ./setup.sh OWNER/REPO
-# Deploys the model endpoint (skip with INKLING_ENDPOINT_ID=<id> to reuse one), then sets the
-# repo's secret, variable and settings and adds the workflow file. Needs: gh (logged in), uv.
+# Deploys the Inkling endpoint, then sets the repo's secret, variable and settings and adds the
+# workflow file. Needs: gh (logged in), uv.
+# To use an endpoint you already have, skip the deploy:
+#   ENDPOINT_ID=<id> ./setup.sh OWNER/REPO                  (a load-balanced endpoint)
+#   BASE_URL=https://api.runpod.ai/v2/<id>/openai/v1 ./setup.sh OWNER/REPO   (any other)
 set -eu
 repo="${1:-}"
 case "$repo" in */*) ;; *) echo "usage: ./setup.sh OWNER/REPO" >&2; exit 1;; esac
@@ -9,8 +12,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 command -v gh >/dev/null || { echo "install the GitHub CLI first: https://cli.github.com" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "run: gh auth login" >&2; exit 1; }
 
-endpoint_id="${INKLING_ENDPOINT_ID:-}"
-if [ -z "$endpoint_id" ]; then
+endpoint_id="${ENDPOINT_ID:-}"
+base_url="${BASE_URL:-}"
+if [ -z "$endpoint_id" ] && [ -z "$base_url" ]; then
   command -v uv >/dev/null || { echo "install uv first: https://docs.astral.sh/uv" >&2; exit 1; }
   cd "$here/endpoint"
   [ -x .venv/bin/rp ] || { uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python "runpod>=2.4"; }
@@ -21,9 +25,10 @@ if [ -z "$endpoint_id" ]; then
   cd "$here"
 fi
 
-gh variable set INKLING_ENDPOINT_ID -R "$repo" --body "$endpoint_id"
+[ -z "$endpoint_id" ] || gh variable set RUNPOD_ENDPOINT_ID -R "$repo" --body "$endpoint_id"
+[ -z "$base_url" ] || gh variable set RUNPOD_BASE_URL -R "$repo" --body "$base_url"
 echo
-echo "Paste a Runpod API key for GitHub to use. Make it Restricted, with Read/Write on this one"
+echo "Paste a Runpod API key for GitHub to use. Make it Restricted, with Read/Write on your"
 echo "endpoint only (Runpod console > Settings > API Keys). Nothing is echoed."
 gh secret set RUNPOD_API_KEY -R "$repo"
 

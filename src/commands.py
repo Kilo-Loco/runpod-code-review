@@ -2,7 +2,7 @@
 
   /approve          merge, but only the exact commit the latest review covered, and never while
                     that review found blockers. With majors, merging also opens a follow-up PR
-                    that fixes them (or an issue, if Inkling can't).
+                    that fixes them (or an issue, if it can't).
   /changes <note>   request changes with the note; the author makes the fix.
 
 The model never merges anything: a person's comment triggers the merge, and GitHub refuses it if a
@@ -60,12 +60,12 @@ def approve(repo, number, comment_obj, base_root):
         return
     if merge.conflicting(pr):
         reply(repo, number, comment_obj, f"This PR has merge conflicts with `{pr['base']['ref']}`, so it can't merge. "
-                                         "Reply `/fix` to have Inkling resolve them, then `/approve` the new review.")
+                                         "Reply `/fix` to have the bot resolve them, then `/approve` the new review.")
         react(repo, cid, "confused")
         return
     if verdict == "BLOCKED":
         reply(repo, number, comment_obj, "🛑 The review found blockers, so `/approve` won't merge this. Reply `/fix` to have "
-                              "Inkling fix them, or `/changes <note>` to ask the author. Then `/approve` the new review.")
+                              "the bot fix them, or `/changes <note>` to ask the author. Then `/approve` the new review.")
         react(repo, cid, "confused")
         return
 

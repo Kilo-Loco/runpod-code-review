@@ -1,6 +1,7 @@
 import os, sys, unittest, urllib.error
 from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+os.environ.update(RUNPOD_API_KEY="k", INKLING_ENDPOINT_ID="abc", INKLING_MODEL="org/Inkling-2-Mini")
 import checks, common, merge
 
 
@@ -36,6 +37,52 @@ class Common(unittest.TestCase):
              mock.patch.object(common.time, "sleep"):
             with self.assertRaises(urllib.error.HTTPError):
                 common.chat({}, 0.3, attempts=5)
+
+
+class Endpoint(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(os.environ)
+        common._model.clear()
+
+    def tearDown(self):
+        os.environ.clear(); os.environ.update(self.saved)
+
+    def test_base_url_from_endpoint_id_or_explicit(self):
+        self.assertEqual(common.base_url(), "https://abc.api.runpod.ai/v1")
+        os.environ["INKLING_BASE_URL"] = "https://api.runpod.ai/v2/xyz/openai/v1/"
+        self.assertEqual(common.base_url(), "https://api.runpod.ai/v2/xyz/openai/v1")
+
+    def test_model_comes_from_input_or_the_endpoint_listing(self):
+        self.assertEqual(common.model_name(), "Inkling 2 Mini")
+        del os.environ["INKLING_MODEL"]
+        with mock.patch.object(common, "_endpoint", return_value={"data": [{"id": "meta/Llama-3.1-70B"}]}):
+            self.assertEqual(common.model_id(), "meta/Llama-3.1-70B")
+            self.assertEqual(common.model_name(), "Llama 3.1 70B")
+
+    def test_reasoning_effort_only_for_inkling_unless_set(self):
+        self.assertEqual(common.resolve_effort((None, 0.3)), 0.3)
+        self.assertEqual(common.resolve_effort(("0.7", 0.3)), 0.7)
+        os.environ["INKLING_MODEL"] = "meta/Llama-3.1-70B"
+        self.assertIsNone(common.resolve_effort((None, 0.3)))
+        self.assertEqual(common.resolve_effort(("0.7", 0.3)), 0.7)
+
+    def test_request_has_model_and_effort_only_when_wanted(self):
+        sent = []
+        ok = {"choices": [{"finish_reason": "stop"}]}
+        with mock.patch.object(common, "_endpoint", side_effect=lambda p, b=None, **k: sent.append(b) or ok):
+            common.chat({"messages": []}, (None, 0.3))
+            os.environ["INKLING_MODEL"] = "meta/Llama-3.1-70B"
+            common.chat({"messages": []}, (None, 0.3))
+        self.assertEqual(sent[0]["model"], "org/Inkling-2-Mini")
+        self.assertEqual(sent[0]["chat_template_kwargs"], {"reasoning_effort": 0.3})
+        self.assertEqual(sent[1]["model"], "meta/Llama-3.1-70B")
+        self.assertNotIn("chat_template_kwargs", sent[1])
+
+    def test_badges_skip_the_gpu_when_the_endpoint_has_no_info(self):
+        self.assertIn("starting a GPU worker", common.badges({}))
+        line = common.badges({"unavailable": True})
+        self.assertNotIn("GPU", line)
+        self.assertIn("Inkling 2 Mini", line)
 
 
 class Merge(unittest.TestCase):

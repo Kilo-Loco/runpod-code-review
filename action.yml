@@ -1,7 +1,8 @@
 name: Runpod Code Review
 description: >-
-  Review pull requests with a panel of Inkling 2 Mini agents on Runpod Serverless. Reports only
-  blockers and majors. Reply /approve to merge or /fix to have it make the fix.
+  Review pull requests with a panel of AI reviewers running on a Runpod Serverless endpoint (any
+  OpenAI-compatible model with tool calling). Reports only blockers and majors. Reply /approve to
+  merge or /fix to have it make the fix.
 author: Kilo-Loco
 branding:
   icon: shield
@@ -9,11 +10,21 @@ branding:
 
 inputs:
   runpod-api-key:
-    description: Runpod API key that can call the Inkling endpoint (a restricted key scoped to it is best).
+    description: Runpod API key that can call your endpoint (a restricted key scoped to it is best).
     required: true
   endpoint-id:
-    description: ID of your Inkling endpoint on Runpod (see endpoint/ in this repo to deploy one).
-    required: true
+    description: >-
+      ID of a Runpod load-balanced endpoint (served at https://ID.api.runpod.ai/v1). The one in
+      endpoint/ is of this kind. For any other endpoint, set base-url instead.
+    default: ""
+  base-url:
+    description: >-
+      OpenAI-compatible base URL, if not a load-balanced endpoint. For Runpod's vLLM serverless
+      worker: https://api.runpod.ai/v2/ENDPOINT_ID/openai/v1
+    default: ""
+  model:
+    description: Model name to request. Default is the first model the endpoint lists.
+    default: ""
   github-token:
     description: Token for the GitHub API. The default job token is enough.
     default: ${{ github.token }}
@@ -32,8 +43,10 @@ inputs:
     description: How /approve merges (squash, merge or rebase). PRs made by /fix for forks always use merge.
     default: squash
   reasoning-effort:
-    description: Inkling reasoning effort for reviewers, 0.0 to 0.99. Higher is slower.
-    default: "0.3"
+    description: >-
+      Reasoning effort sent to the model as chat_template_kwargs.reasoning_effort, 0.0 to 0.99.
+      Leave empty to send nothing (Inkling models default to 0.3).
+    default: ""
 
 runs:
   using: composite
@@ -55,6 +68,8 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         RUNPOD_API_KEY: ${{ inputs.runpod-api-key }}
         INKLING_ENDPOINT_ID: ${{ inputs.endpoint-id }}
+        INKLING_BASE_URL: ${{ inputs.base-url }}
+        INKLING_MODEL: ${{ inputs.model }}
         INKLING_COMMANDS: ${{ inputs.commands }}
         INKLING_PR_NUMBER: ${{ inputs.pr-number }}
         INKLING_ALLOWED_ASSOCIATIONS: ${{ inputs.allowed-associations }}

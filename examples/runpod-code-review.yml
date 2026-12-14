@@ -1,7 +1,8 @@
 # Copy to .github/workflows/runpod-code-review.yml in your repo.
 #
-# Needs: a RUNPOD_API_KEY secret and an INKLING_ENDPOINT_ID variable (Settings → Secrets and
-# variables → Actions), and in Settings → Actions → General, "Allow GitHub Actions to create and
+# Needs: a RUNPOD_API_KEY secret and a RUNPOD_ENDPOINT_ID variable (Settings → Secrets and
+# variables → Actions); or RUNPOD_BASE_URL instead of the ID for an endpoint that isn't
+# load-balanced (see the README). And in Settings → Actions → General, "Allow GitHub Actions to create and
 # approve pull requests" for /fix on PRs from forks.
 name: Runpod Code Review
 
@@ -48,7 +49,8 @@ jobs:
       - uses: Kilo-Loco/runpod-code-review@v1
         with:
           runpod-api-key: ${{ secrets.RUNPOD_API_KEY }}
-          endpoint-id: ${{ vars.INKLING_ENDPOINT_ID }}
+          endpoint-id: ${{ vars.RUNPOD_ENDPOINT_ID }}
+          base-url: ${{ vars.RUNPOD_BASE_URL }}
           pr-number: ${{ inputs.pr_number }}
           commands: review
 
@@ -74,5 +76,6 @@ jobs:
       - uses: Kilo-Loco/runpod-code-review@v1
         with:
           runpod-api-key: ${{ secrets.RUNPOD_API_KEY }}
-          endpoint-id: ${{ vars.INKLING_ENDPOINT_ID }}
+          endpoint-id: ${{ vars.RUNPOD_ENDPOINT_ID }}
+          base-url: ${{ vars.RUNPOD_BASE_URL }}
           commands: approve,changes,fix

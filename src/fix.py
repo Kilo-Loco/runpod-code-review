@@ -1,4 +1,4 @@
-"""Inkling edits code: `/fix <what to change>` on a PR, and the follow-up PR after a merge with majors.
+"""The model edits code: `/fix <what to change>` on a PR, and the follow-up PR after a merge with majors.
 
 The model's only write tool is an exact find-and-replace on files the PR already changes. It can't
 create files, touch .github/, or run anything. This script, not the model, decides what gets
@@ -25,12 +25,12 @@ import panel
 import publish
 import review
 from common import (BOT, BOT_AUTHOR, COLD_START_NOTE, DRY_RUN, FIX_MARKER, FIX_PR_MARKER, FOLLOWUP_MARKER,
-                    Status, badges, chat, clean, code_block, comment, endpoint_info, env, get_file, gh, gh_paged,
+                    Status, badges, chat, clean, code_block, comment, endpoint_info, env, model_name, get_file, gh, gh_paged,
                     defang, log, react, safe_path, tool_args)
 from context import Base
 
 ALLOWED = {a.strip().upper() for a in (env("INKLING_ALLOWED_ASSOCIATIONS", "OWNER")).split(",") if a.strip()}
-EFFORT = float(env("INKLING_FIX_REASONING_EFFORT", "0.5"))
+EFFORT = (env("INKLING_FIX_REASONING_EFFORT"), 0.5)
 MAX_TURNS = 18
 MAX_EDITS = 24
 MAX_EDIT_FILE_CHARS = 150_000
@@ -143,7 +143,7 @@ def show_diff(ws, plan, tgt):
 
 
 def edit_agent(repo, ws, base, context, request, on_ready=None):
-    """Let Inkling edit the workspace. Returns finish() arguments."""
+    """Let the model edit the workspace. Returns finish() arguments."""
     if not ws.editable:
         return {"summary": "There are no text files I'm allowed to edit here."}
     messages = [
@@ -314,7 +314,7 @@ def thread_text(repo, number, skip_comment_id=None):
 
 
 def fix_status(request, info, head, note):
-    return f"> /fix {clean(request, 300)}\n\n### Inkling fix: {head}\n\n{badges(info)}\n\n{note}\n\n{FIX_MARKER} -->"
+    return f"> /fix {clean(request, 300)}\n\n### Fix: {head}\n\n{badges(info)}\n\n{note}\n\n{FIX_MARKER} -->"
 
 
 def run_fix(repo, number, comment_obj, request, base_root):
@@ -393,7 +393,7 @@ def run_fix(repo, number, comment_obj, request, base_root):
                                                      else f"fix: changes requested in #{number}"), 72)
         message = (f"{title}\n\n{clean(finish.get('summary'), 2000)}\n\n"
                    f"Requested by @{requester} in #{number}: {comment_obj.get('html_url', '')}\n"
-                   f"Made by Inkling 2 Mini on Runpod Serverless.")
+                   f"Made by {model_name()} on Runpod.")
         if DRY_RUN:
             status.set(fix_status(request, info, "✅ Fix ready (dry run, nothing pushed)", f"{summary}\n\n{diff}"))
             return
@@ -429,7 +429,7 @@ def run_fix(repo, number, comment_obj, request, base_root):
             author = pr["user"]["login"]
             body = (f"## Contributed by @{author} in #{number}\n\n"
                     f"This branch has every commit from #{number}, unchanged, plus a fix requested by "
-                    f"@{requester} and made by Inkling 2 Mini.\n\n**The fix:** {summary}\n\n{diff}\n\n"
+                    f"@{requester} and made by {model_name()}.\n\n**The fix:** {summary}\n\n{diff}\n\n"
                     f"`/approve` merges this with a merge commit, so @{author}'s commits keep their author and "
                     f"#{number} is marked as merged.\n\n{FIX_PR_MARKER}{number} -->")
             fix_pr, link = open_pr(repo, branch, pr["base"]["ref"], f"{pr['title']} (by @{author}, with fixes)", body)
@@ -480,7 +480,7 @@ def open_followup(repo, merged, majors, merge_sha, base_root, status=None):
             summary = clean(finish.get("summary"), 800)
             info.update(endpoint_info())
             message = (f"{clean(finish.get('commit_title') or f'fix: follow-up to #{number}', 72)}\n\n"
-                       f"{clean(finish.get('summary'), 2000)}\n\nFollow-up to #{number}, made by Inkling 2 Mini.")
+                       f"{clean(finish.get('summary'), 2000)}\n\nFollow-up to #{number}, made by {model_name()}.")
             context = (f"Pull request #{number} in {repo} was merged as {merge_sha[:7]}. It changed:\n"
                        f"{panel.diff_text(files)}")
             trusted = f"Follow-up to #{number}: fixes the majors from its review.\n\n{listing}"
@@ -520,7 +520,7 @@ def open_followup(repo, merged, majors, merge_sha, base_root, status=None):
         reason = clean(str(e) or type(e).__name__, 300)
     issue = gh(f"/repos/{repo}/issues", method="POST", body={
         "title": f"Follow-up to #{number}: fix review majors",
-        "body": f"#{number} was merged with these majors from its review. Inkling couldn't fix them "
+        "body": f"#{number} was merged with these majors from its review. The bot couldn't fix them "
                 f"automatically ({reason}).\n\n{listing}"})
-    status.set(f"Merged. 📝 Opened issue #{issue['number']}\n\nInkling couldn't fix the "
+    status.set(f"Merged. 📝 Opened issue #{issue['number']}\n\nThe bot couldn't fix the "
                f"majors automatically, so they're tracked in #{issue['number']}.")
