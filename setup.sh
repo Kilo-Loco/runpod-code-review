@@ -11,6 +11,7 @@ case "$repo" in */*) ;; *) echo "usage: ./setup.sh OWNER/REPO" >&2; exit 1;; esa
 here=$(cd "$(dirname "$0")" && pwd)
 command -v gh >/dev/null || { echo "install the GitHub CLI first: https://cli.github.com" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "run: gh auth login" >&2; exit 1; }
+echo "Setting up $repo as GitHub user $(gh api user --jq .login)"
 
 endpoint_id="${ENDPOINT_ID:-}"
 base_url="${BASE_URL:-}"
@@ -28,9 +29,19 @@ fi
 [ -z "$endpoint_id" ] || gh variable set RUNPOD_ENDPOINT_ID -R "$repo" --body "$endpoint_id"
 [ -z "$base_url" ] || gh variable set RUNPOD_BASE_URL -R "$repo" --body "$base_url"
 echo
-echo "Paste a Runpod API key for GitHub to use. Make it Restricted, with Read/Write on your"
-echo "endpoint only (Runpod console > Settings > API Keys). Nothing is echoed."
-gh secret set RUNPOD_API_KEY -R "$repo"
+echo "Last thing for you: add your Runpod API key as a repo secret."
+echo "  1. Runpod console > Settings > API Keys > Create API Key, with:"
+echo "       Developer API: None   GraphQL API: None"
+echo "       Serverless endpoints: Read/Write on your endpoint only, everything else None"
+echo "  2. Open https://github.com/$repo/settings/secrets/actions/new"
+echo "     Name: RUNPOD_API_KEY    Secret: the key    then click Add secret"
+(open "https://github.com/$repo/settings/secrets/actions/new" || xdg-open "https://github.com/$repo/settings/secrets/actions/new") >/dev/null 2>&1 || true
+while :; do
+  names=$(gh secret list -R "$repo" --json name --jq '.[].name' 2>/dev/null) || { echo "(could not check for the secret; make sure you added it)"; break; }
+  echo "$names" | grep -qx RUNPOD_API_KEY && { echo "Found the RUNPOD_API_KEY secret."; break; }
+  printf "Press Enter once you have added it (Ctrl-C to stop) "
+  read -r _ < /dev/tty || break
+done
 
 # Lets /fix and follow-up PRs open pull requests.
 gh api -X PUT "repos/$repo/actions/permissions/workflow" -f default_workflow_permissions=read \

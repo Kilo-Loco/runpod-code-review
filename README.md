@@ -29,10 +29,12 @@ ENDPOINT_ID=<id> ./setup.sh OWNER/REPO                                  # your l
 BASE_URL=https://api.runpod.ai/v2/<id>/openai/v1 ./setup.sh OWNER/REPO  # your vLLM serverless endpoint
 ```
 
-It sets the variable, the repo setting and the workflow file, and asks you to paste a **Restricted**
-Runpod API key (Settings → API Keys, Read/Write on that endpoint only). Open a PR to try it.
+It sets the variable, the repo setting and the workflow file, then pauses for the one step you do in
+the browser: create a **Restricted** Runpod API key (Settings → API Keys) with *Serverless endpoints:
+Read/Write on your endpoint only* and everything else None, and add it on the page it opens as a repo
+secret named `RUNPOD_API_KEY`. Open a PR to try it.
 
-**Or do it by hand:** add a `RUNPOD_API_KEY` secret and a `RUNPOD_ENDPOINT_ID` (or `RUNPOD_BASE_URL`)
+**Or do it by hand:** add a `RUNPOD_API_KEY` secret (repo Settings → Secrets and variables → Actions) and a `RUNPOD_ENDPOINT_ID` (or `RUNPOD_BASE_URL`)
 variable, turn on Settings → Actions → General → *Allow GitHub Actions to create and approve pull
 requests*, and copy [examples/runpod-code-review.yml](examples/runpod-code-review.yml) to
 `.github/workflows/`. The step that matters:
