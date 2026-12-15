@@ -11,8 +11,12 @@ cd "$(dirname "$0")"
 RP=.venv/bin/rp
 
 # The vLLM image runs Python 3.14; the artifact's compiled packages must match it.
-out=$("$RP" flash deploy --python-version 3.14 2>&1) || { echo "$out"; exit 1; }
-echo "$out"
+# Stream Runpod's output as it happens (the deploy takes a few minutes), and keep a copy to read the ID from.
+log=$(mktemp)
+{ if "$RP" flash deploy --python-version 3.14 2>&1; then echo 0 > "$log.rc"; else echo $? > "$log.rc"; fi; } | tee "$log"
+if [ "$(cat "$log.rc")" != 0 ]; then rm -f "$log" "$log.rc"; echo "deploy failed" >&2; exit 1; fi
+out=$(cat "$log")
+rm -f "$log" "$log.rc"
 
 endpoint_id=$(echo "$out" | awk '$1 == "inkling" && $2 == "api" {print $4}')
 if [ -z "$endpoint_id" ]; then
