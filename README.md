@@ -17,19 +17,35 @@ No nits, no style comments. Then you answer with one line, even from the GitHub 
 
 ## Setup
 
-**1. Have a Runpod endpoint** that serves a chat model through an OpenAI-compatible API with tool
-calling (vLLM does). Use your own, or deploy ours (Inkling 2 Mini on one GPU) with step 2.
-
-**2. Run the setup script** (needs the [GitHub CLI](https://cli.github.com), logged in). Clone this
-repo anywhere **outside your project**, such as `~/tools`. It's only a one-time installer for your
-repo, and you can delete the clone afterwards. Nothing from it is added to your project except the
-workflow file.
+**1. Clone this repo** anywhere **outside your project**, such as `~/tools`. It's only a one-time
+installer, and you can delete the clone afterwards. Nothing from it is added to your project except the
+workflow file. You need the [GitHub CLI](https://cli.github.com), logged in.
 
 ```bash
 git clone https://github.com/Kilo-Loco/runpod-code-review && cd runpod-code-review
-./setup.sh OWNER/REPO                                                   # deploys our endpoint (also needs uv)
-ENDPOINT_ID=<id> ./setup.sh OWNER/REPO                                  # your load-balanced endpoint
-BASE_URL=https://api.runpod.ai/v2/<id>/openai/v1 ./setup.sh OWNER/REPO  # your vLLM serverless endpoint
+```
+
+**2. Run the setup script. Pick ONE of these three**, and replace `OWNER/REPO` with your repo (and
+`<id>` with your endpoint's ID). The endpoint must serve a chat model through an OpenAI-compatible API
+with tool calling, which vLLM does.
+
+*A. I don't have an endpoint yet.* Deploys ours (Inkling 2 Mini on one GPU). Also needs
+[uv](https://docs.astral.sh/uv) and a Runpod login in your browser:
+
+```bash
+./setup.sh OWNER/REPO
+```
+
+*B. I have a Runpod load-balanced endpoint* (served at `https://<id>.api.runpod.ai`):
+
+```bash
+ENDPOINT_ID=<id> ./setup.sh OWNER/REPO
+```
+
+*C. I have any other endpoint*, such as Runpod's vLLM serverless worker or a pod:
+
+```bash
+BASE_URL=https://api.runpod.ai/v2/<id>/openai/v1 ./setup.sh OWNER/REPO
 ```
 
 It sets the variable, the repo setting and the workflow file, then pauses for the one step you do in
