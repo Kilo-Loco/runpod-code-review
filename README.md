@@ -20,7 +20,10 @@ No nits, no style comments. Then you answer with one line, even from the GitHub 
 **1. Have a Runpod endpoint** that serves a chat model through an OpenAI-compatible API with tool
 calling (vLLM does). Use your own, or deploy ours (Inkling 2 Mini on one GPU) with step 2.
 
-**2. Run the setup script** (needs the [GitHub CLI](https://cli.github.com), logged in):
+**2. Run the setup script** (needs the [GitHub CLI](https://cli.github.com), logged in). Clone this
+repo anywhere **outside your project**, such as `~/tools`. It's only a one-time installer for your
+repo, and you can delete the clone afterwards. Nothing from it is added to your project except the
+workflow file.
 
 ```bash
 git clone https://github.com/Kilo-Loco/runpod-code-review && cd runpod-code-review
@@ -51,6 +54,35 @@ requests*, and copy [examples/runpod-code-review.yml](examples/runpod-code-revie
 Settings → Actions → Policies, add `.github/workflows/runpod-code-review.yml` with the events
 `pull_request_target`, `issue_comment` and `workflow_dispatch`. Until then new PRs aren't reviewed
 automatically, but `/review` works.
+
+## What gets reviewed
+
+```mermaid
+flowchart TD
+    A["PR opened or updated"] --> B["Automated checks<br/>leaked secrets, CI and script changes,<br/>dependency changes, merge conflicts"]
+    B --> C["Codebase context from your base branch<br/>rule docs, file map, where changed code is used"]
+    C --> D1["Security reviewer"]
+    C --> D2["Correctness reviewer"]
+    C --> D3["Codebase-fit reviewer"]
+    D1 --> E["Evidence check<br/>every finding must quote a line from the PR"]
+    D2 --> E
+    D3 --> E
+    E --> F["Judge<br/>merges duplicates, sets severity,<br/>marks earlier findings fixed"]
+    F --> G{"Verdict"}
+    G -->|"no findings"| H["Ready to merge"]
+    G -->|"majors only"| I["Mergeable with a follow-up"]
+    G -->|"any blocker"| J["Blocked"]
+    H --> K["Check run, PR review, inline comments"]
+    I --> K
+    J --> K
+```
+
+- **Automated checks** don't use the model, so a PR can't talk its way past them. A leaked secret is always a blocker.
+- **The three reviewers** run in parallel, each with read-only tools to read and search your base branch. They
+  never run the PR's code. *Security:* injection, secrets, auth, supply chain, anything that doesn't match
+  what the PR says. *Correctness:* does it work? *Fit:* does it go against your documented rules or the
+  code's patterns?
+- **The judge** keeps only blockers and majors. Nits, style and guesses are dropped.
 
 ## Good to know
 
